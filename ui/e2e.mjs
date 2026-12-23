@@ -217,6 +217,25 @@ if (process.env.MASKED) {
   page.off("response", keep);
   assert.ok(seen.length > 4 && seen.every((t) => !/cus_\d|4111-1111|"wire"/.test(t)), "masked data reached the browser");
 
+  step("clusters: switch to the SASL cluster, log in, switch back");
+  await page.goto(`${m}/c/local-dev`);
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  await page.getByTitle("Switch cluster").click();
+  await page.getByRole("dialog").getByRole("link", { name: /^secure/ }).click();
+  await page.getByLabel("User").fill("alice");
+  await page.getByLabel("Password").fill("alice-pw");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByText("Signed in as alice").waitFor();
+  assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /^secure /);
+  await page.keyboard.press("g");
+  await page.keyboard.press("t");
+  await page.getByRole("cell", { name: "secure.orders", exact: true }).waitFor();
+  assert.equal(await page.getByRole("cell", { name: "secret.payroll", exact: true }).count(), 0);
+  await page.getByTitle("Switch cluster").click();
+  await page.getByRole("dialog").getByRole("link", { name: /^local-dev/ }).click();
+  await page.getByText("No login").waitFor();
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /^local-dev /);
 }
 
 assert.deepEqual(errors, [], "browser errors");
