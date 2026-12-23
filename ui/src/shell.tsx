@@ -33,6 +33,7 @@ const NAV: [string, Nav[]][] = [
   ["Cluster", [
     { label: "Overview", to: "", key: "o" },
     { label: "Brokers", to: "/brokers", key: "b" },
+    { label: "Security", to: "/security", key: "s" },
   ]],
   ["Data", [
     { label: "Topics", to: "/topics", key: "t" },

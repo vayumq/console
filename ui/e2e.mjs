@@ -374,6 +374,55 @@ assert.equal(await page.getByRole("cell", { name: subj, exact: true }).count(), 
 await shot("schemas");
 errors.splice(errorsBefore, Infinity, ...errors.slice(errorsBefore).filter((e) => !/^404 \w+ .*\/registry\/|status of 404/.test(e)));
 
+step("security: SCRAM users, create, change password, delete");
+await page.goto(`${c}/security`);
+await page.getByRole("cell", { name: "meera", exact: true }).waitFor();
+const who = `e2e-user-${Date.now()}`;
+await page.getByRole("button", { name: "New user" }).click();
+await page.getByLabel("Name", { exact: true }).fill(who);
+await page.getByLabel("Mechanism").selectOption("SCRAM-SHA-256");
+await page.getByLabel("Password", { exact: true }).fill("e2e-secret-1");
+await page.getByLabel("Again").fill("e2e-secret-1");
+await page.getByRole("button", { name: "Create user" }).click();
+const urow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: who, exact: true }) });
+await urow.getByText("SCRAM-SHA-256").waitFor();
+await urow.getByRole("button", { name: "change password" }).click();
+await page.getByLabel("Mechanism").selectOption("SCRAM-SHA-512");
+await page.getByLabel("Password", { exact: true }).fill("e2e-secret-2");
+await page.getByLabel("Again").fill("e2e-secret-2");
+await page.getByRole("button", { name: "Save" }).click();
+await urow.getByText("SCRAM-SHA-256, SCRAM-SHA-512").waitFor();
+await shot("security");
+await urow.getByRole("button", { name: "delete" }).click();
+await page.getByRole("button", { name: "Delete user" }).click();
+await page.getByRole("cell", { name: who, exact: true }).waitFor({ state: "detached" });
+
+step("security: ACLs, create, filter, delete");
+await page.getByRole("tab", { name: "acls" }).click();
+await page.getByRole("button", { name: "New ACL" }).click();
+await page.getByLabel("Principal").fill(`User:${who}`);
+await page.getByLabel("Operation").selectOption({ label: "write" });
+await page.getByLabel("Pattern").selectOption("4");
+await page.getByLabel("Name (* for all)").fill("orders.");
+await page.getByRole("button", { name: "Create ACL" }).click();
+const arow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: `User:${who}`, exact: true }) });
+await arow.getByRole("cell", { name: "prefixed" }).waitFor();
+await page.getByPlaceholder("filter by principal or resource").fill(who);
+assert.equal(await page.locator("tbody tr").count(), 1);
+await page.getByPlaceholder("filter by principal or resource").fill("");
+await page.getByRole("button", { name: "deny", exact: true }).click();
+assert.equal(await arow.count(), 0);
+await page.getByRole("button", { name: "deny", exact: true }).click();
+await shot("security-acls");
+await arow.getByRole("button", { name: "delete" }).click();
+await page.getByRole("button", { name: "Delete ACL" }).click();
+await arow.waitFor({ state: "detached" });
+
+step("security: quotas (read-only)");
+await page.getByRole("tab", { name: "quotas" }).click();
+await page.getByText(/entit(y|ies) with quotas|DescribeClientQuotas/).waitFor();
+await shot("security-quotas");
+
 assert.deepEqual(errors, [], "browser errors");
 await browser.close();
 console.log("ok");

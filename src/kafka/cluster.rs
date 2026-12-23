@@ -1221,6 +1221,59 @@ impl Cluster {
         )
     }
 
+    /// Create a SCRAM user or change their password (any broker forwards it to the controller).
+    pub async fn upsert_user(&self, v: &Value) -> Result<Value> {
+        ops::scram_result(&self.call(BOOTSTRAP, ops::scram_upsert_request(v)?).await?)
+    }
+
+    /// Delete one mechanism of a user, or all of them when `mechanism` is None.
+    pub async fn delete_user(&self, name: &str, mechanism: Option<&str>) -> Result<Value> {
+        let mechs: Vec<i8> = match mechanism {
+            Some(m) => vec![
+                client::scram::Mechanism::from_name(m)
+                    .with_context(|| format!("unknown mechanism {m}"))?
+                    .wire(),
+            ],
+            None => {
+                let r = self
+                    .call(
+                        BOOTSTRAP,
+                        DescribeUserScramCredentialsRequest::default().with_users(Some(vec![
+                            describe_user_scram_credentials_request::UserName::default()
+                                .with_name(StrBytes::from_string(name.to_string())),
+                        ])),
+                    )
+                    .await?;
+                r.results
+                    .iter()
+                    .filter(|x| x.error_code == 0)
+                    .flat_map(|x| x.credential_infos.iter().map(|c| c.mechanism))
+                    .collect()
+            }
+        };
+        if mechs.is_empty() {
+            bail!("no SCRAM user {name}");
+        }
+        // Kafka refuses the same user twice in one request: one call per mechanism.
+        for m in mechs {
+            ops::scram_result(
+                &self
+                    .call(BOOTSTRAP, ops::scram_delete_request(name, m))
+                    .await?,
+            )?;
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    pub async fn quotas(&self) -> Result<Value> {
+        self.meta().await?; // connects to the bootstrap broker, which fills `apis`
+        if !self.supports(ApiKey::DescribeClientQuotas) {
+            return Ok(json!({"quotas": [], "unsupported": true}));
+        }
+        let r = self.call(BOOTSTRAP, ops::describe_quotas_request()).await?;
+        Ok(json!({"quotas": ops::quota_rows(&r)?}))
+    }
+
     // -----------------------------------------------------------------------
     // Live samples (offset deltas)
 

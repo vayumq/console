@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use serde_json::{Value, json};
 
@@ -860,6 +860,106 @@ pub fn acl_rows_named(r: &DescribeAclsResponse) -> Vec<Value> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// SCRAM users and client quotas
+
+/// Kafka's minimum (ScramMechanism.minIterations); kafka-configs.sh uses 4096 too.
+pub const SCRAM_ITERATIONS: i32 = 4096;
+
+/// `{"name", "mechanism": "SCRAM-SHA-256"|"SCRAM-SHA-512", "password"}`: create the user or
+/// change their password. The salted password is computed here (the password never goes on the
+/// wire), as Kafka's AdminClient does.
+pub fn scram_upsert_request(v: &Value) -> Result<AlterUserScramCredentialsRequest> {
+    use vayumq_client::scram::{self, Mechanism};
+    let name = v["name"].as_str().unwrap_or("").trim();
+    if name.is_empty() {
+        bail!("name the user");
+    }
+    let m = v["mechanism"].as_str().unwrap_or("SCRAM-SHA-512");
+    let m = Mechanism::from_name(m)
+        .with_context(|| format!("mechanism must be SCRAM-SHA-256 or SCRAM-SHA-512, not {m}"))?;
+    let password = v["password"].as_str().unwrap_or("");
+    if password.len() < 8 {
+        bail!("the password needs at least 8 characters");
+    }
+    let salt = scram::random(32);
+    let salted = scram::salted_password(m, password.as_bytes(), &salt, SCRAM_ITERATIONS as u32);
+    Ok(
+        AlterUserScramCredentialsRequest::default().with_upsertions(vec![
+            alter_user_scram_credentials_request::ScramCredentialUpsertion::default()
+                .with_name(sb(name))
+                .with_mechanism(m.wire())
+                .with_iterations(SCRAM_ITERATIONS)
+                .with_salt(Bytes::from(salt))
+                .with_salted_password(Bytes::from(salted)),
+        ]),
+    )
+}
+
+/// Delete one mechanism of a user.
+pub fn scram_delete_request(name: &str, mechanism: i8) -> AlterUserScramCredentialsRequest {
+    AlterUserScramCredentialsRequest::default().with_deletions(vec![
+        alter_user_scram_credentials_request::ScramCredentialDeletion::default()
+            .with_name(sb(name))
+            .with_mechanism(mechanism),
+    ])
+}
+
+pub fn scram_result(r: &AlterUserScramCredentialsResponse) -> Result<Value> {
+    for x in &r.results {
+        if x.error_code != 0 {
+            bail!(
+                "{}: {}",
+                x.user.as_str(),
+                x.error_message
+                    .as_deref()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| err_name(x.error_code))
+            );
+        }
+    }
+    Ok(json!({"ok": true}))
+}
+
+/// Every quota the cluster has (no filter, not strict), like `kafka-configs.sh --describe
+/// --entity-type users --entity-type clients` without names.
+pub fn describe_quotas_request() -> DescribeClientQuotasRequest {
+    DescribeClientQuotasRequest::default()
+        .with_components(vec![])
+        .with_strict(false)
+}
+
+/// One row per entity: `{"entity": [{"type": "user", "name": "alice"}], "values": {"producer_byte_rate": 1048576.0}}`.
+/// A null name is the default for that entity type.
+pub fn quota_rows(r: &DescribeClientQuotasResponse) -> Result<Vec<Value>> {
+    if r.error_code != 0 {
+        bail!(
+            "{}",
+            r.error_message
+                .as_deref()
+                .map(str::to_string)
+                .unwrap_or_else(|| err_name(r.error_code))
+        );
+    }
+    Ok(r.entries
+        .iter()
+        .flatten()
+        .map(|e| {
+            let entity: Vec<Value> = e
+                .entity
+                .iter()
+                .map(|x| json!({"type": x.entity_type.as_str(), "name": x.entity_name.as_ref().map(|n| n.as_str())}))
+                .collect();
+            let values: serde_json::Map<String, Value> = e
+                .values
+                .iter()
+                .map(|v| (v.key.to_string(), json!(v.value)))
+                .collect();
+            json!({"entity": entity, "values": values})
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -959,6 +1059,47 @@ mod tests {
             ),
             (Some(50), Some(70), Some(-20))
         );
+    }
+
+    #[test]
+    fn scram_and_quota_bodies() {
+        let r = scram_upsert_request(
+            &json!({"name": "a", "mechanism": "SCRAM-SHA-512", "password": "12345678"}),
+        )
+        .unwrap();
+        let u = &r.upsertions[0];
+        assert_eq!(
+            (u.mechanism, u.iterations, u.salted_password.len()),
+            (2, 4096, 64)
+        );
+        for bad in [
+            json!({"name": "a", "password": "short"}),
+            json!({"name": "", "password": "12345678"}),
+            json!({"name": "a", "mechanism": "PLAIN", "password": "12345678"}),
+        ] {
+            assert!(scram_upsert_request(&bad).is_err(), "{bad}");
+        }
+        use describe_client_quotas_response::{EntityData, EntryData, ValueData};
+        let resp = DescribeClientQuotasResponse::default().with_entries(Some(vec![
+            EntryData::default()
+                .with_entity(vec![
+                    EntityData::default()
+                        .with_entity_type(sb("user"))
+                        .with_entity_name(None),
+                ])
+                .with_values(vec![
+                    ValueData::default()
+                        .with_key(sb("producer_byte_rate"))
+                        .with_value(1024.0),
+                ]),
+        ]));
+        assert_eq!(
+            quota_rows(&resp).unwrap(),
+            vec![
+                json!({"entity": [{"type": "user", "name": null}], "values": {"producer_byte_rate": 1024.0}})
+            ]
+        );
+        assert!(quota_rows(&DescribeClientQuotasResponse::default().with_error_code(31)).is_err());
     }
 
     #[test]

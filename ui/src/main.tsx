@@ -20,6 +20,7 @@ import { MessagesPage, Topic } from "./topic";
 import { Brokers } from "./brokers";
 import { Group, Groups } from "./groups";
 import { Schemas, Subject } from "./schemas";
+import { Security } from "./security";
 
 const root = createRootRoute({ component: Outlet });
 
@@ -37,6 +38,7 @@ const groups = createRoute({ getParentRoute: () => cluster, path: "/groups", com
 const group = createRoute({ getParentRoute: () => cluster, path: "/groups/$group", component: Group });
 const schemas = createRoute({ getParentRoute: () => cluster, path: "/schemas", component: Schemas });
 const subject = createRoute({ getParentRoute: () => cluster, path: "/schemas/$subject", component: Subject });
+const security = createRoute({ getParentRoute: () => cluster, path: "/security", component: Security });
 const topics = createRoute({ getParentRoute: () => cluster, path: "/topics", component: Topics });
 
 export type MsgSearch = { tab?: string; from?: string; at?: string; partition?: string; where?: string; in?: string; limit?: number };
@@ -54,7 +56,7 @@ const topic = createRoute({ getParentRoute: () => cluster, path: "/topics/$topic
 const messages = createRoute({ getParentRoute: () => cluster, path: "/messages", component: MessagesPage, validateSearch: (s: Record<string, unknown>) => ({ ...msgSearch(s), topic: str(s.topic) }) });
 
 const router = createRouter({
-  routeTree: root.addChildren([home, cluster.addChildren([overview, brokers, topics, topic, messages, groups, group, schemas, subject])]),
+  routeTree: root.addChildren([home, cluster.addChildren([overview, brokers, topics, topic, messages, groups, group, schemas, subject, security])]),
   defaultNotFoundComponent: () => <p style={{ padding: 24 }}>No such page.</p>,
 });
 
