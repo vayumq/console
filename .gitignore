@@ -1,0 +1,6 @@
+/target
+/ui/node_modules
+/ui/dist
+/.cargo/config.toml
+# General Sans (ITF Free Font License) may not be redistributed from a repository; DM Mono kept out for symmetry.
+/docs/mockups/fonts/

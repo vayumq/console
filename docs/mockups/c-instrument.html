@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (c) 2026 Cubiconix Technologies Private Limited -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direction C: Instrument</title>
+<link rel="stylesheet" href="base.css">
+<style>
+/* C: Instrument. Big tabular figures and a trace for every number; messages read as documents, not rows. */
+.top { height: 56px; display: flex; align-items: center; padding: 0 32px; gap: 28px; border-bottom: 1px solid var(--rule); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; }
+.brand svg { width: 20px; height: 18px; }
+.cl { font-size: 14px; display: flex; gap: 10px; align-items: center; }
+.cl .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--saffron); }
+.cl .mono { font-size: 11.5px; color: var(--ink-3); }
+nav { display: flex; gap: 22px; font-size: 13.5px; color: var(--ink-2); margin-left: 24px; }
+nav .on { color: var(--ink); font-weight: 500; text-decoration: underline; text-decoration-color: var(--saffron-deep); text-decoration-thickness: 2px; text-underline-offset: 21px; }
+.right { margin-left: auto; display: flex; gap: 14px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.ro { font-size: 12px; color: var(--ink-3); }
+main { padding: 28px 32px; }
+h1 { font-size: 26px; font-weight: 500; letter-spacing: -.015em; }
+.lede { font-size: 13.5px; color: var(--ink-3); margin-top: 4px; }
+.cap { font-size: 12px; color: var(--ink-3); }
+.big { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 26px; }
+.big > div { padding-right: 28px; }
+.big > div + div { padding-left: 28px; border-left: 1px solid var(--rule); }
+.big .v { font-family: var(--mono); font-size: 44px; letter-spacing: -.04em; line-height: 1.1; margin-top: 6px; }
+.big .v small { font-size: 16px; color: var(--ink-3); letter-spacing: 0; margin-left: 6px; }
+.big .d { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+.big svg { margin-top: 12px; }
+.row2 { display: grid; grid-template-columns: 1fr 430px; gap: 40px; margin-top: 34px; }
+.h2 { font-size: 15px; font-weight: 500; display: flex; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--ink); }
+.h2 .cap { margin-left: auto; }
+.mini { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
+.mini > div { padding: 14px 18px 12px 0; border-bottom: 1px solid var(--rule); }
+.mini .k { font-size: 12px; color: var(--ink-3); }
+.mini .val { font-family: var(--mono); font-size: 20px; margin-top: 2px; }
+.att > div { display: grid; grid-template-columns: 1fr auto; padding: 11px 0; border-bottom: 1px solid var(--rule); font-size: 13.5px; }
+.att .m { font-family: var(--mono); font-size: 13px; }
+.att .why { grid-column: 1 / 3; font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.att .warn { color: var(--saffron-deep); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-weight: 400; font-size: 12px; color: var(--ink-3); padding: 10px 12px 8px; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+td { padding: 0 12px; height: 38px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 0; }
+th.r, td.n { text-align: right; }
+td.n { font-family: var(--mono); font-size: 13px; }
+.dim { color: var(--ink-3); }
+td .sub { font-size: 11.5px; color: var(--ink-3); margin-left: 8px; }
+.sizebar { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.sizebar i { display: block; height: 8px; background: #e4e5e7; }
+.tool { display: flex; gap: 10px; align-items: center; margin-top: 20px; }
+.field { height: 34px; border: 1px solid var(--rule); border-radius: 6px; padding: 0 12px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-3); }
+.field b { color: var(--ink); font-weight: 500; }
+.seg { display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; font-size: 13px; }
+.seg span { padding: 7px 12px; color: var(--ink-2); }
+.seg span.on { background: var(--ink); color: #fff; }
+.btn { height: 34px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--rule); display: flex; align-items: center; font-size: 13px; }
+.btn.go { background: var(--saffron-deep); border-color: var(--saffron-deep); color: #fff; font-weight: 500; }
+.btn.dis { color: var(--ink-3); }
+.crumbs { font-size: 13px; color: var(--ink-3); }
+.facts { display: flex; gap: 32px; margin-top: 14px; }
+.facts div { font-size: 12px; color: var(--ink-3); }
+.facts b { display: block; font-family: var(--mono); font-weight: 400; font-size: 17px; color: var(--ink); margin-top: 2px; }
+.tabs { display: flex; gap: 26px; margin-top: 22px; border-bottom: 1px solid var(--rule); font-size: 14px; color: var(--ink-2); }
+.tabs span { padding-bottom: 10px; }
+.tabs .on { color: var(--ink); font-weight: 500; border-bottom: 2px solid var(--saffron-deep); }
+.chips { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+.chip { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: var(--rule-2); color: var(--ink); }
+.chip.f { font-family: var(--mono); font-size: 12px; }
+.feed { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; margin-top: 14px; }
+.msg { border-top: 1px solid var(--rule); padding: 12px 0 14px; }
+.msg .mh { display: flex; gap: 14px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); align-items: baseline; }
+.msg .mh .key { color: var(--ink); font-size: 13px; }
+.msg .mh .t { margin-left: auto; }
+.msg .kv { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 4px 28px; margin-top: 9px; }
+.msg .kv div { font-size: 11.5px; color: var(--ink-3); }
+.msg .kv b { display: block; font-family: var(--mono); font-weight: 400; font-size: 13.5px; color: var(--ink); margin-top: 1px; }
+.msg .kv b.s { color: #9c3d00; }
+.msg .hd { font-family: var(--mono); font-size: 11px; color: var(--ink-3); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="screens"></div>
+<script src="data.js"></script>
+<script>
+const bar = (on) => `<div class="top"><div class="brand">${LOGO}VayuMQ</div>
+  <div class="cl"><span class="dot"></span><b style="font-weight:500">${D.cluster.name}</b><span class="mono">${D.cluster.kind}</span></div>
+  <nav>${map(["Overview", "Topics", "Groups", "Schemas", "Brokers", "Security", "Scheduled"], (n) => `<span class="${n === on ? "on" : ""}">${n}</span>`)}</nav>
+  <div class="right"><span class="ro">Read-only</span><span>${D.cluster.user}</span></div></div>`;
+
+const inS = series(120, 18000, 2600, 7), outS = series(120, 52000, 5200, 11), lat = series(120, 3.6, .5, 5), urp = Array(120).fill(0.02);
+const overview = `${bar("Overview")}<main>
+  <h1>prod-mumbai is healthy</h1><div class="lede">3 brokers, every partition in sync. Two consumer groups are falling behind.</div>
+  <div class="big">
+    <div><div class="cap">Messages in</div><div class="v">18.4k<small>/s</small></div><div class="d">21.7 MB/s</div>${spark(inS, 300, 46, { area: 1, max: 24000 })}</div>
+    <div><div class="cap">Messages out</div><div class="v">52.1k<small>/s</small></div><div class="d">61.0 MB/s · 2.8 reads per write</div>${spark(outS, 300, 46, { area: 1, max: 64000 })}</div>
+    <div><div class="cap">Produce latency, p99</div><div class="v">3.8<small>ms</small></div><div class="d">p50 1.2 ms · fsync before ack</div>${spark(lat, 300, 46, { area: 1, max: 6 })}</div>
+    <div><div class="cap">Under-replicated</div><div class="v">0<small>of 318</small></div><div class="d">0 offline partitions</div>${spark(urp, 300, 46, { max: 1, stroke: "#8a9099" })}</div>
+  </div>
+  <div class="row2">
+    <div><div class="h2">Cluster<span class="cap">kafka.prod.internal:9092</span></div>
+      <div class="mini">
+        <div><div class="k">Brokers</div><div class="val">3 / 3</div></div><div><div class="k">Topics</div><div class="val">42</div></div><div><div class="k">Partitions</div><div class="val">318</div></div>
+        <div><div class="k">Stored</div><div class="val">412.6 GB</div></div><div><div class="k">Consumer groups</div><div class="val">27</div></div><div><div class="k">Connections</div><div class="val">1,284</div></div>
+      </div>
+      <table style="margin-top:20px"><tr><th>Broker</th><th>Rack</th><th class="r">Leaders</th><th class="r">Stored</th><th class="r">Up</th></tr>
+      ${map(D.brokers, (b) => `<tr><td>${b.id}<span class="sub">${b.host}</span>${b.ctl ? `<span class="sub" style="color:var(--saffron-deep)">controller</span>` : ""}</td><td class="dim">${b.rack}</td><td class="n">${b.leaders}</td><td class="n">${b.size}</td><td class="n">${b.up}</td></tr>`)}</table></div>
+    <div><div class="h2">Needs attention<span class="cap">2</span></div>
+      <div class="att">
+        <div><span>analytics-sink</span><span class="m warn">342,119 behind</span><span class="why">Lag grew 18% in 5 minutes. 4 members, reading clickstream.raw.</span></div>
+        <div><span>fulfilment-svc</span><span class="m warn">12,480 behind</span><span class="why">Partitions 3 and 7 of orders.v2. 6 members.</span></div>
+      </div>
+      <div class="h2" style="margin-top:22px">Recently</div>
+      <div class="att">${map(D.events, (e) => `<div><span>${e[1]}</span><span class="m dim">${e[0]}</span></div>`)}</div></div>
+  </div>
+</main>`;
+
+const topics = `${bar("Topics")}<main>
+  <h1>Topics</h1><div class="lede">36 topics hold 412.6 GB. Sorted by incoming messages.</div>
+  <div class="tool"><div class="field" style="width:300px">Search topics</div><div class="seg"><span class="on">Yours 36</span><span>Internal 6</span><span>All</span></div><div class="btn dis" style="margin-left:auto">Create topic</div></div>
+  <table style="margin-top:16px"><tr><th>Topic</th><th>In, last 5 min</th><th class="r">Now</th><th class="r">Messages</th><th class="r">Stored</th><th>Keeps</th><th class="r">Partitions</th><th class="r">Readers</th></tr>
+  ${map(D.topics.filter((t) => t[9] !== "internal").sort((a, b) => parseFloat(b[7].replace(/,/g, "")) - parseFloat(a[7].replace(/,/g, ""))), (t, i) => { const gb = parseFloat(t[4]) * (t[4].includes("GB") ? 1 : t[4].includes("MB") ? 0.001 : 0); const r = parseFloat(t[7].replace(/,/g, "")) || 0;
+    return `<tr><td>${t[0]}${t[6] !== "delete" ? `<span class="sub">${t[6]}</span>` : ""}</td><td>${spark(series(40, r || 0.01, r * 0.18, i + 3), 150, 20, { max: r * 1.4 || 1, stroke: r ? "#E8590C" : "#c8cbd0", width: 1.25 })}</td><td class="n">${t[7]}/s</td><td class="n">${t[3]}</td><td class="n"><div class="sizebar"><i style="width:${Math.max(gb / 201.4 * 90, 1)}px"></i>${t[4]}</div></td><td>${t[5]}</td><td class="n">${t[1]} × ${t[2]}</td><td class="n">${t[8]}</td></tr>`; })}
+  </table>
+</main>`;
+
+const msg = (m) => `<div class="msg"><div class="mh"><span class="key">${m[3]}</span><span>partition ${m[0]}</span><span>offset ${m[1]}</span><span class="t">${m[2]}</span></div>
+  <div class="kv"><div>status<b class="${m[4] !== "PAID" ? "s" : ""}">${m[4]}</b></div><div>amount<b>₹${m[5]}</b></div><div>items<b>${m[7]}</b></div><div>city<b>${m[6]}</b></div></div>
+  <div class="hd">content-type application/json · producer checkout-api/4.12.0 · ${m[8]} B</div></div>`;
+const messages = `${bar("Topics")}<main>
+  <div class="crumbs">Topics</div><h1>orders.v2</h1>
+  <div class="facts"><div>Messages<b>512,004,113</b></div><div>Stored<b>96.7 GB</b></div><div>In now<b>6,420/s</b></div><div>Partitions<b>12 × 3</b></div><div>Keeps<b>7 days</b></div><div>Readers<b>5 groups</b></div></div>
+  <div class="tabs"><span class="on">Messages</span><span>Partitions</span><span>Readers</span><span>Settings</span><span>Access</span></div>
+  <div class="tool"><div class="seg"><span class="on">Newest</span><span>Oldest</span><span>At offset</span><span>At time</span></div><div class="field">Partition <b>All</b></div><div class="field" style="flex:1">Find in key, value or headers</div><div class="btn go">Search</div><div class="btn">Follow live</div><div class="btn dis">Produce</div></div>
+  <div class="chips"><span class="chip f">value.amount.currency = INR</span><span class="chip">Shown as fields of JSON values</span><span class="cap" style="margin-left:auto">50 matches in 10,000 messages · 312 ms</span></div>
+  <div class="feed">${map(D.messages.slice(0, 12), msg)}</div>
+</main>`;
+
+document.getElementById("screens").innerHTML = [overview, topics, messages].map((s) => `<section class="screen">${s}</section>`).join("");
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (c) 2026 Cubiconix Technologies Private Limited -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direction A: Ledger</title>
+<link rel="stylesheet" href="base.css">
+<style>
+/* A: Ledger. Top navigation, hairline rules, no boxes. Numbers read like a printed statement. */
+.top { height: 48px; border-bottom: 1px solid var(--rule); display: flex; align-items: center; padding: 0 24px; gap: 20px; font-size: 13.5px; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+.brand svg { width: 20px; height: 18px; }
+.cl { display: flex; align-items: baseline; gap: 8px; padding-left: 20px; border-left: 1px solid var(--rule); height: 22px; align-items: center; }
+.cl b { font-weight: 500; }
+.cl .mono { font-size: 11.5px; color: var(--ink-3); }
+nav { display: flex; gap: 2px; margin-left: 12px; height: 48px; }
+nav a { display: flex; align-items: center; padding: 0 11px; color: var(--ink-2); text-decoration: none; border-bottom: 2px solid transparent; }
+nav a.on { color: var(--ink); border-bottom-color: var(--saffron-deep); font-weight: 500; }
+.right { margin-left: auto; display: flex; align-items: center; gap: 16px; color: var(--ink-2); }
+.tag { font-family: var(--mono); font-size: 11px; border: 1px solid var(--rule); padding: 2px 7px; border-radius: 3px; color: var(--ink-2); }
+.kbd { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+main { padding: 24px 32px; }
+h1 { font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.sub { font-family: var(--mono); font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+.lbl { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.kpis { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--rule); margin-top: 20px; }
+.kpis > div { padding: 12px 16px 14px; border-left: 1px solid var(--rule); }
+.kpis > div:first-child { border-left: 0; padding-left: 0; }
+.kpis .v { font-family: var(--mono); font-size: 25px; margin-top: 6px; letter-spacing: -.02em; }
+.kpis .v small { font-size: 13px; color: var(--ink-3); margin-left: 3px; }
+.kpis .s { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.sec { margin-top: 26px; }
+.sech { display: flex; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+.sech .key { margin-left: auto; display: flex; gap: 16px; font-size: 12px; color: var(--ink-2); }
+.sech .key i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
+.sech a { font-size: 12.5px; color: var(--ink-2); margin-left: auto; text-decoration: none; }
+.chart { position: relative; height: 170px; margin-top: 10px; }
+.chart .grid { position: absolute; inset: 0 0 0 52px; }
+.chart .grid div { position: absolute; left: 0; right: 0; border-top: 1px solid var(--rule-2); }
+.chart .y { position: absolute; left: 0; width: 44px; text-align: right; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); transform: translateY(-50%); }
+.chart .plot { position: absolute; inset: 0 0 0 52px; }
+.chart .x { position: absolute; bottom: -18px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-family: var(--mono); font-weight: 400; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: 9px 10px 7px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+td { padding: 0 10px; height: 33px; border-bottom: 1px solid var(--rule-2); white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 0; }
+th.r, td.n, td.r { text-align: right; }
+td.n { font-size: 12.5px; }
+td.dim, .dim { color: var(--ink-3); }
+tr.int td { color: var(--ink-3); }
+.bar { display: inline-block; height: 4px; background: var(--saffron); vertical-align: middle; margin-left: 10px; }
+.up { color: var(--saffron-deep); font-family: var(--mono); font-size: 11.5px; }
+.down, .flat { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; }
+.pill { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 5px; margin-left: 8px; }
+.toolbar { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.input { height: 32px; border: 1px solid var(--rule); border-radius: 4px; padding: 0 10px; display: flex; align-items: center; font-size: 13px; color: var(--ink-3); gap: 8px; }
+.input b { font-weight: 400; color: var(--ink); }
+.input.mono { font-size: 12.5px; }
+.btn { height: 32px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 4px; display: flex; align-items: center; font-size: 13px; background: #fff; }
+.btn.go { background: var(--ink); color: #fff; border-color: var(--ink); }
+.btn.dis { color: var(--ink-3); }
+.check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2); }
+.check i { width: 13px; height: 13px; border: 1px solid var(--ink-2); border-radius: 2px; display: inline-block; position: relative; }
+.check i.y::after { content: ""; position: absolute; inset: 2px; background: var(--ink); }
+.crumb { font-size: 13px; color: var(--ink-3); }
+.crumb b { color: var(--ink); font-weight: 600; font-size: 21px; letter-spacing: -.01em; margin-left: 4px; }
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--rule); margin-top: 14px; font-size: 13.5px; }
+.tabs span { padding: 0 0 9px; color: var(--ink-2); }
+.tabs span.on { color: var(--ink); border-bottom: 2px solid var(--saffron-deep); font-weight: 500; }
+.status { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); margin-top: 10px; }
+.status b { color: var(--ink); font-weight: 400; }
+.split { display: grid; grid-template-columns: 1fr 520px; margin-top: 8px; border-top: 1px solid var(--rule); height: 560px; }
+.split .list { overflow: hidden; border-right: 1px solid var(--rule); }
+.split td { height: 29px; font-size: 12.5px; }
+.split td.v { font-family: var(--mono); font-size: 12px; color: var(--ink-2); max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+.split tr.sel td { background: var(--saffron-wash); }
+.split tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--saffron-deep); }
+.detail { padding: 16px 0 0 24px; font-size: 13px; }
+.detail .h { font-family: var(--mono); font-size: 12px; color: var(--ink-2); display: flex; gap: 14px; }
+.detail .acts { display: flex; gap: 16px; margin-top: 12px; font-size: 12.5px; color: var(--ink-2); padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.detail .acts span { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+dl { display: grid; grid-template-columns: 110px 1fr; row-gap: 6px; margin-top: 12px; font-size: 12.5px; }
+dt { color: var(--ink-3); }
+dd { font-family: var(--mono); font-size: 12px; }
+pre { font-family: var(--mono); font-size: 12.5px; line-height: 1.65; margin-top: 8px; color: var(--ink); }
+pre .k { color: var(--ink-2); }
+pre .s { color: #9c3d00; }
+pre .num { color: var(--ink); }
+</style>
+</head>
+<body>
+<div id="screens"></div>
+<script src="data.js"></script>
+<script>
+const bar = (on) => `<div class="top"><div class="brand">${LOGO}VayuMQ</div>
+  <div class="cl"><b>${D.cluster.name}</b><span class="mono">${D.cluster.kind}</span></div>
+  <nav>${map(["Overview", "Topics", "Messages", "Groups", "Schemas", "Brokers", "Security", "Scheduled"], (n) => `<a class="${n === on ? "on" : ""}">${n}</a>`)}</nav>
+  <div class="right"><span class="tag">read-only</span><span class="kbd">Ctrl K</span><span>${D.cluster.user}</span></div></div>`;
+
+const inS = series(150, 18000, 2600, 7), outS = series(150, 52000, 5200, 11);
+const W = 1324, H = 170;
+const chart = `<div class="chart">
+  <div class="grid">${map([0, 1, 2, 3], (i) => `<div style="top:${(i * H) / 3}px"></div>`)}</div>
+  ${map(["75k", "50k", "25k", "0"], (t, i) => `<div class="y" style="top:${(i * H) / 3}px">${t}</div>`)}
+  <div class="plot">${spark(outS, W, H, { max: 75000, stroke: "#4a4f57", width: 1.25 })}</div>
+  <div class="plot">${spark(inS, W, H, { max: 75000, width: 1.75 })}</div>
+  ${map(["14:01:30", "14:02:45", "14:04:00", "14:05:15", "now"], (t, i) => `<div class="x" style="left:${52 + (i * (W - 40)) / 4}px">${t}</div>`)}
+</div>`;
+
+const overview = `${bar("Overview")}<main>
+  <h1>Overview</h1>
+  <div class="sub">${D.cluster.bootstrap} · cluster id vayumq · controller node 1 · 27 consumer groups</div>
+  <div class="kpis">
+    <div><div class="lbl">Brokers</div><div class="v">3<small>/ 3</small></div><div class="s">all in sync</div></div>
+    <div><div class="lbl">Partitions</div><div class="v">318</div><div class="s">0 under-replicated</div></div>
+    <div><div class="lbl">Topics</div><div class="v">42</div><div class="s">6 internal</div></div>
+    <div><div class="lbl">Stored</div><div class="v">412.6<small>GB</small></div><div class="s">leaders, all brokers</div></div>
+    <div><div class="lbl">In</div><div class="v">18.4k<small>msg/s</small></div><div class="s">21.7 MB/s</div></div>
+    <div><div class="lbl">Out</div><div class="v">52.1k<small>msg/s</small></div><div class="s">61.0 MB/s</div></div>
+    <div><div class="lbl">Produce p99</div><div class="v">3.8<small>ms</small></div><div class="s">p50 1.2 ms · fsync on</div></div>
+  </div>
+  <div class="sec"><div class="sech"><span class="lbl">Messages per second · last 5 minutes</span>
+    <div class="key"><span><i style="background:#E8590C"></i>in</span><span><i style="background:#4a4f57"></i>out</span><span class="mono" style="color:var(--ink-3)">live, every 2 s</span></div></div>
+    ${chart}</div>
+  <div class="cols sec" style="margin-top:44px">
+    <div><div class="sech"><span class="lbl">Busiest topics</span><a>All topics →</a></div>
+      <table><tr><th>Topic</th><th class="r">In msg/s</th><th class="r">In bytes</th><th class="r">Out msg/s</th></tr>
+      ${map(D.busiest, (t) => `<tr><td>${t[0]}</td><td class="n">${t[1]}</td><td class="n">${t[2]}</td><td class="n">${t[3]}</td></tr>`)}</table></div>
+    <div><div class="sech"><span class="lbl">Consumer lag</span><a>All groups →</a></div>
+      <table><tr><th>Group</th><th class="r">Members</th><th class="r">Behind</th><th>Trend</th></tr>
+      ${map(D.groups, (g, i) => `<tr><td>${g[0]}</td><td class="n">${g[2]}</td><td class="n">${g[3]}</td><td>${g[4] === "rising" ? `<span class="up">falling behind</span>` : g[4] === "falling" ? `<span class="down">catching up</span>` : `<span class="flat">steady</span>`}<span class="bar" style="width:${[120, 24, 6, 2, 0][i]}px"></span></td></tr>`)}</table></div>
+  </div>
+</main>`;
+
+const topics = `${bar("Topics")}<main>
+  <h1>Topics</h1>
+  <div class="sub">42 topics · 318 partitions · 412.6 GB</div>
+  <div class="toolbar"><div class="input" style="width:320px">Filter by name<b></b></div>
+    <div class="check"><i class="y"></i>Show internal</div>
+    <div style="margin-left:auto" class="btn dis" title="Start the console with --allow-writes">Create topic</div></div>
+  <table style="margin-top:14px"><tr><th>Name</th><th class="r">Partitions</th><th class="r">RF</th><th class="r">Messages</th><th class="r">Size</th><th>Retention</th><th>Cleanup</th><th class="r">In msg/s</th><th class="r">Groups</th></tr>
+  ${map(D.topics, (t) => `<tr class="${t[9] === "internal" ? "int" : ""}"><td>${t[0]}${t[9] ? `<span class="pill">${t[9]}</span>` : ""}</td><td class="n">${t[1]}</td><td class="n">${t[2]}</td><td class="n">${t[3]}</td><td class="n">${t[4]}</td><td>${t[5]}</td><td class="dim">${t[6]}</td><td class="n">${t[7]}</td><td class="n">${t[8]}</td></tr>`)}
+  </table>
+</main>`;
+
+const sel = D.messages[0];
+const color = (s) => s.replace(/("[^"]*")(\s*:)/g, '<span class="k">$1</span>$2').replace(/: ("[^"]*")/g, ': <span class="s">$1</span>');
+const messages = `${bar("Topics")}<main>
+  <div class="crumb">Topics /<b>orders.v2</b></div>
+  <div class="tabs"><span class="on">Messages</span><span>Partitions 12</span><span>Consumers 5</span><span>Configuration</span><span>ACLs</span></div>
+  <div class="toolbar"><div class="input">From <b>newest</b></div><div class="input">Partition <b>all</b></div>
+    <div class="input mono" style="width:300px">value.amount.currency <b>= INR</b></div><div class="input" style="width:220px">Contains text</div>
+    <div class="input">Limit <b>50</b></div><div class="btn go">Search</div><div class="btn">Live tail</div>
+    <div style="margin-left:auto" class="btn dis">Produce</div></div>
+  <div class="status">scanned <b>10,000</b> records in <b>312 ms</b> · <b>50</b> matches · newest first · <span style="text-decoration:underline">export JSON</span> · <span style="text-decoration:underline">CSV</span></div>
+  <div class="split"><div class="list"><table><tr><th class="r" style="padding-left:12px">P</th><th class="r">Offset</th><th>Time</th><th>Key</th><th>Value</th><th class="r">Size</th></tr>
+    ${map(D.messages, (m, i) => `<tr class="${i === 0 ? "sel" : ""}"><td class="n" style="padding-left:12px">${m[0]}</td><td class="n">${m[1]}</td><td class="n">${m[2]}</td><td class="mono" style="font-size:12px">${m[3]}</td><td class="v">${value(m)}</td><td class="n dim">${m[8]} B</td></tr>`)}
+  </table></div>
+  <div class="detail"><div class="h"><span>partition ${sel[0]}</span><span>offset ${sel[1]}</span><span>2026-12-24 ${sel[2]}</span></div>
+    <div class="acts"><span>Copy value</span><span>Copy link</span><span>Download</span><span>Send again</span></div>
+    <dl><dt>Key</dt><dd>${sel[3]}</dd><dt>Value</dt><dd>JSON · ${sel[8]} bytes</dd><dt>Headers</dt><dd>content-type: application/json</dd><dt></dt><dd>traceparent: 00-4bf92f35…-01</dd><dt></dt><dd>producer: checkout-api/4.12.0</dd></dl>
+    <pre>${color(pretty(sel))}</pre></div></div>
+</main>`;
+
+document.getElementById("screens").innerHTML = [overview, topics, messages].map((s) => `<section class="screen">${s}</section>`).join("");
+</script>
+</body>
+</html>

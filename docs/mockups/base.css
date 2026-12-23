@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Fonts and colours shared by the mockups. The font files are not committed (see README.md). */
+@font-face { font-family: "General Sans"; src: url(fonts/GeneralSans-Regular.woff2) format("woff2"); font-weight: 400; }
+@font-face { font-family: "General Sans"; src: url(fonts/GeneralSans-Medium.woff2) format("woff2"); font-weight: 500; }
+@font-face { font-family: "General Sans"; src: url(fonts/GeneralSans-Semibold.woff2) format("woff2"); font-weight: 600; }
+@font-face { font-family: "DM Mono"; src: url(fonts/dm-mono-latin-400-normal.woff2) format("woff2"); font-weight: 400; }
+@font-face { font-family: "DM Mono"; src: url(fonts/dm-mono-latin-500-normal.woff2) format("woff2"); font-weight: 500; }
+
+:root {
+  --bg: #fff;
+  --ink: #14161a;
+  --ink-2: #4a4f57;
+  --ink-3: #8a9099;
+  --rule: #e7e8ea;
+  --rule-2: #f2f3f4;
+  --saffron: #ff9933;
+  --saffron-deep: #e8590c;
+  --saffron-wash: #fff4ea;
+  --bad: #c92a2a;
+  --sans: "General Sans", system-ui, sans-serif;
+  --mono: "DM Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #d9dadc; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+.screen { width: 1440px; height: 900px; background: var(--bg); overflow: hidden; position: relative; margin: 0 0 24px; }
+.screen:last-child { margin-bottom: 0; }
+.mono, td.n, .n { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+svg { display: block; }
