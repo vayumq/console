@@ -146,13 +146,15 @@ await shot("decoded");
 await page.goto(`${c}/topics/orders.v2`);
 await page.getByText(/records? · scanned/).waitFor();
 
-step("topic tabs: partitions, consumers, config");
+step("topic tabs: partitions, consumers, config, acls");
 await page.getByRole("tab", { name: "partitions" }).click();
 await page.getByRole("cell", { name: "11", exact: true }).waitFor();
 await page.getByRole("tab", { name: "consumers" }).click();
 await page.getByRole("cell", { name: "fulfilment" }).waitFor();
 await page.getByRole("tab", { name: "config" }).click();
 await page.getByRole("cell", { name: "retention.ms", exact: true }).waitFor();
+await page.getByRole("tab", { name: "acls" }).click();
+await page.getByText("This cluster runs without an authorizer").waitFor();
 
 step("delete the topic made above");
 await page.goto(`${c}/topics/${name}`);
@@ -231,6 +233,19 @@ if (process.env.MASKED) {
   await page.keyboard.press("t");
   await page.getByRole("cell", { name: "secure.orders", exact: true }).waitFor();
   assert.equal(await page.getByRole("cell", { name: "secret.payroll", exact: true }).count(), 0);
+  step("topic acls tab: literal and prefixed ACLs that apply");
+  await page.goto(`${m}/c/secure/topics/secure.orders?tab=acls`);
+  await page.getByText("this user may not do that on the cluster").waitFor(); // alice can't describe ACLs
+  await page.getByRole("button", { name: "log out" }).click();
+  await page.getByLabel("User").fill("admin");
+  await page.getByLabel("Password").fill("admin-pw");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("cell", { name: "User:alice" }).first().waitFor();
+  await page.getByRole("cell", { name: "prefixed" }).waitFor();
+  await shot("acls");
+  errors.splice(0, errors.length, ...errors.filter((e) => !/403/.test(e)));
+  await page.goto(`${m}/c/secure`);
+  await page.getByRole("heading", { level: 1 }).waitFor();
   await page.getByTitle("Switch cluster").click();
   await page.getByRole("dialog").getByRole("link", { name: /^local-dev/ }).click();
   await page.getByText("No login").waitFor();

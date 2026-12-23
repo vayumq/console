@@ -828,6 +828,38 @@ pub fn err_name(code: i16) -> String {
     }
 }
 
+/// ACLs that apply to one topic: literal, prefixed and wildcard (pattern filter MATCH).
+pub fn topic_acls_request(topic: &str) -> DescribeAclsRequest {
+    describe_acls_request()
+        .with_resource_type_filter(2)
+        .with_resource_name_filter(Some(sb(topic)))
+        .with_pattern_type_filter(2)
+}
+
+/// `acl_rows` with names instead of Kafka's codes.
+pub fn acl_rows_named(r: &DescribeAclsResponse) -> Vec<Value> {
+    let name = |list: &[(&str, i8)], code: &Value| {
+        let c = code.as_i64().unwrap_or(0);
+        list.iter()
+            .find(|(_, x)| i64::from(*x) == c)
+            .map_or(c.to_string(), |(n, _)| n.to_string())
+    };
+    acl_rows(r)
+        .into_iter()
+        .map(|mut a| {
+            for (k, list) in [
+                ("resource_type", RES),
+                ("pattern", PAT),
+                ("operation", OPS),
+                ("permission", PERM),
+            ] {
+                a[k] = json!(name(list, &a[k]));
+            }
+            a
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

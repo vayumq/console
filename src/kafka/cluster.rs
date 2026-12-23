@@ -1148,6 +1148,22 @@ impl Cluster {
         Ok(json!({"configs": self.describe_configs(4, &id.to_string(), id).await?}))
     }
 
+    /// ACLs that apply to `topic`; `authorizer: false` when the cluster has none.
+    pub async fn topic_acls(&self, topic: &str) -> Result<Value> {
+        let r = self.call(BOOTSTRAP, ops::topic_acls_request(topic)).await?;
+        match r.error_code {
+            0 => Ok(json!({"authorizer": true, "acls": ops::acl_rows_named(&r)})),
+            54 => Ok(json!({"authorizer": false, "acls": []})),
+            c => bail!(
+                "{}",
+                r.error_message
+                    .as_deref()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ops::err_name(c))
+            ),
+        }
+    }
+
     pub async fn security(&self) -> Result<Value> {
         let r = self.call(BOOTSTRAP, ops::describe_acls_request()).await?;
         let (authorizer, acls, note) = match r.error_code {

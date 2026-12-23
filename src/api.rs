@@ -50,6 +50,7 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/clusters/{c}/topics/{t}/reassign", post(reassign))
         .route("/clusters/{c}/topics/{t}/consumers", get(topic_consumers))
+        .route("/clusters/{c}/topics/{t}/acls", get(topic_acls))
         .route("/clusters/{c}/topics/{t}/messages", get(messages))
         .route("/clusters/{c}/topics/{t}/tail", get(tail))
         .route("/clusters/{c}/topics/{t}/produce", post(produce))
@@ -389,6 +390,15 @@ async fn reassign(
     let cx = app.ctx(&headers, &c)?;
     cx.write("topic.reassign", &t)?;
     ok(cx.kafka.reassign(&t, &v).await?)
+}
+
+async fn topic_acls(
+    State(app): St,
+    headers: HeaderMap,
+    Path((c, t)): Path<(String, String)>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    ok(cx.kafka.topic_acls(&t).await?)
 }
 
 /// Groups with committed offsets on this topic, with their lag on it.

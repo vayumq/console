@@ -12,7 +12,7 @@ import { ErrorNote, JsonText, Modal, download, useSort } from "./ui";
 import { bytes, clock, duration, int, plural, stamp } from "./format";
 import st from "./topic.module.css";
 
-const TABS = ["messages", "partitions", "consumers", "config"] as const;
+const TABS = ["messages", "partitions", "consumers", "config", "acls"] as const;
 
 export const useTopic = (c: string, t: string) =>
   useQuery({ queryKey: [c, "topic", t], queryFn: () => api<T>(`/clusters/${enc(c)}/topics/${enc(t)}`), refetchInterval: 10000, enabled: !!t });
@@ -55,6 +55,8 @@ export function Topic() {
         <Partitions t={t} />
       ) : tab === "consumers" ? (
         <Consumers topic={topic} />
+      ) : tab === "acls" ? (
+        <Acls topic={topic} />
       ) : (
         <Configs configs={t.configs} edit={c.writes ? `/clusters/${enc(c.id)}/topics/${enc(topic)}/configs` : null} queryKey={[c.id, "topic", topic]} />
       )}
@@ -533,6 +535,47 @@ function Consumers({ topic }: { topic: string }) {
                 </tr>
               )}
             </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type Acl = { principal: string; host: string; operation: string; permission: string; name: string; pattern: string };
+
+/** ACLs that apply to this topic: on its name, on a matching prefix, or on every topic (*). */
+function Acls({ topic }: { topic: string }) {
+  const c = useCluster();
+  const q = useQuery({ queryKey: [c.id, "acls", topic], queryFn: () => api<{ authorizer: boolean; acls: Acl[] }>(`/clusters/${enc(c.id)}/topics/${enc(topic)}/acls`) });
+  const { sorted, th } = useSort(q.data?.acls ?? [], "principal");
+  if (q.error) return <div className={st.pad}><ErrorNote error={q.error} /></div>;
+  if (!q.data) return <div className={`${st.pad} dim`}>…</div>;
+  if (!q.data.authorizer) return <div className={`${st.pad} dim`}>This cluster runs without an authorizer: every client can use {topic}.</div>;
+  if (!q.data.acls.length) return <div className={`${st.pad} dim`}>No ACL applies to {topic}.</div>;
+  return (
+    <div className={st.pad}>
+      <table className="t">
+        <thead>
+          <tr>
+            {th("principal", "principal")}
+            {th("permission", "permission")}
+            {th("operation", "operation")}
+            {th("host", "host")}
+            {th("name", "resource")}
+            {th("pattern", "pattern")}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((a, i) => (
+            <tr key={i}>
+              <td className="mono small">{a.principal}</td>
+              <td className={a.permission === "deny" ? "bad" : ""}>{a.permission}</td>
+              <td>{a.operation}</td>
+              <td className="mono small">{a.host}</td>
+              <td className="mono small">{a.name}</td>
+              <td className="dim">{a.pattern}</td>
+            </tr>
           ))}
         </tbody>
       </table>
