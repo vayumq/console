@@ -362,12 +362,17 @@ const TAIL_BATCH: usize = 200;
 
 /// Live tail over SSE: poll each partition from `pos`, push new matching records as events
 /// (`data: {"records": [...], "skipped": n}`), until the browser goes away (or 30 minutes).
+/// What the live tail shows of each record: which topic's mask rules, the filter, value size.
+pub struct View<'a> {
+    pub topic: &'a str,
+    pub filter: &'a Filter,
+    pub mask: &'a Masker,
+    pub value_bytes: usize,
+}
+
 pub async fn tail(
-    topic: &str,
+    v: View<'_>,
     mut pos: Vec<(i32, i64)>,
-    filter: &Filter,
-    mask: &Masker,
-    value_bytes: usize,
     tx: &mpsc::Sender<Bytes>,
     mut read: impl FnMut(i32, i64) -> ReadFut<'static>,
     post: &Post,
@@ -407,12 +412,12 @@ pub async fn tail(
                 *at = r.offset + 1;
                 read_any = true;
                 let raw = (r.key.clone(), r.value.clone());
-                let r = mask.apply(topic, r);
-                if !filter.matches(&r) {
+                let r = v.mask.apply(v.topic, r);
+                if !v.filter.matches(&r) {
                     continue;
                 }
                 if batch.len() < TAIL_BATCH {
-                    batch.push(with_wire(record(*p, &r, value_bytes), &raw))
+                    batch.push(with_wire(record(*p, &r, v.value_bytes), &raw))
                 } else {
                     skipped += 1
                 }
@@ -595,12 +600,15 @@ pub async fn tail_topic(
         .collect();
     let f = Filter::from_query(&q)?;
     let (me, t) = (c.clone(), topic.clone());
+    let view = View {
+        topic: &topic,
+        filter: &f,
+        mask: &mask,
+        value_bytes: value_bytes(&q),
+    };
     tail(
-        &topic,
+        view,
         pos,
-        &f,
-        &mask,
-        value_bytes(&q),
         tx,
         move |p, at| {
             let (me, t) = (me.clone(), t.clone());
