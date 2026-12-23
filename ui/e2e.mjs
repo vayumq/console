@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Cubiconix Technologies Private Limited
 // End-to-end check of the console against a running cluster with traffic, in system Chrome.
 // Usage: node e2e.mjs [base URL] [cluster id]   (the console must run with --allow-writes)
-// Writes screenshots to ../docs/screens/ when SHOTS=1.
+// Writes screenshots to ../docs/screens/ when SHOTS=1. LOGIN="base cluster user password" also
+// checks the login form against a console whose cluster needs a SASL login.
 
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -111,6 +112,26 @@ await page.getByRole("button", { name: "Delete topic" }).click();
 await page.waitForURL(/\/topics$/);
 await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
 assert.equal(await page.getByRole("cell", { name, exact: true }).count(), 0);
+
+if (process.env.LOGIN) {
+  const [lb, lc, user, pass] = process.env.LOGIN.split(" ");
+  step(`login: wrong password, then ${user}`);
+  await page.goto(`${lb}/c/${lc}`);
+  await page.getByLabel("User").fill(user);
+  await page.getByLabel("Password").fill("wrong");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByText("wrong user name or password").waitFor();
+  await shot("login");
+  await page.getByLabel("Password").fill(pass);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByText(`Signed in as ${user}`).waitFor();
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  step("logout");
+  await page.getByRole("button", { name: "log out" }).click();
+  await page.getByRole("button", { name: "Log in" }).waitFor();
+  // The wrong-password attempt is an expected 401.
+  errors.splice(0, errors.length, ...errors.filter((e) => !/401|status of 401/.test(e)));
+}
 
 assert.deepEqual(errors, [], "browser errors");
 await browser.close();
