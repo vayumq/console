@@ -11,7 +11,7 @@ ARG CARGO_BUILD_JOBS
 WORKDIR /src
 # Until vayumq-client is on crates.io: its crates, copied into .vayumq/crates before the build.
 COPY .vayumq/crates /vayumq/crates
-RUN mkdir .cargo && printf '[patch.crates-io]\nvayumq-client = { path = "/vayumq/crates/vayumq-client" }\nvayumq-protocol = { path = "/vayumq/crates/vayumq-protocol" }\n' > .cargo/config.toml
+RUN mkdir .cargo && printf '[patch.crates-io]\nvayumq-client = { path = "/vayumq/crates/vayumq-client" }\n' > .cargo/config.toml
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY --from=ui /ui/dist ui/dist

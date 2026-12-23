@@ -20,10 +20,9 @@ hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 include_dir = "0.7"
 prost-reflect = { version = "0.16", features = ["serde"] }
 protox = "0.10"
-# Kafka wire protocol: VayuMQ's copy of kafka-protocol (bounded decoder allocations), the same
-# one vayumq-client speaks. Both come from the broker repo until published; see CONTRIBUTING.md.
+# Kafka client and wire protocol (re-exported as vayumq_client::kafka_protocol). Local path
+# until published; see CONTRIBUTING.md.
 vayumq-client = "0.4"
-kafka-protocol = { package = "vayumq-protocol", version = "0.18.1", default-features = false, features = ["broker", "client", "messages_enums"] }
 regex-automata = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -37,7 +36,6 @@ tower = { version = "0.5", default-features = false }
 tower-http = { version = "0.6", features = ["compression-gzip"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-webpki-roots = "0.26"
 
 [profile.release]
 lto = "thin"

@@ -249,8 +249,8 @@ pub fn kind_label(kind: &str) -> &'static str {
 // ---------------------------------------------------------------------------
 // Admin requests built once, sent by either backend (in process or over the wire).
 
-use kafka_protocol::messages::*;
-use kafka_protocol::protocol::StrBytes;
+use vayumq_client::kafka_protocol::messages::*;
+use vayumq_client::kafka_protocol::protocol::StrBytes;
 
 fn sb(s: &str) -> StrBytes {
     StrBytes::from_string(s.to_string())
@@ -781,7 +781,7 @@ pub fn config_row(c: describe_configs_response::DescribeConfigsResourceResult) -
 
 /// Which member owns which partitions, from a classic consumer-protocol assignment.
 pub fn assignment(b: &Bytes) -> Vec<(String, Vec<i32>)> {
-    use kafka_protocol::protocol::Decodable;
+    use vayumq_client::kafka_protocol::protocol::Decodable;
     let mut buf = b.clone();
     if buf.len() < 2 {
         return vec![];

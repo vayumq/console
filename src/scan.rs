@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
-use kafka_protocol::protocol::StrBytes;
-use kafka_protocol::records::Record;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use vayumq_client::kafka_protocol::protocol::StrBytes;
+use vayumq_client::kafka_protocol::records::Record;
 
 use crate::kafka::{Cluster, Headers, Meta, now_ms};
 use crate::mask::Masker;
@@ -683,7 +683,7 @@ pub async fn produce(c: &Cluster, topic: &str, v: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kafka_protocol::indexmap::IndexMap;
+    use vayumq_client::kafka_protocol::indexmap::IndexMap;
 
     fn rec(off: i64, key: &str, value: &str) -> Record {
         let mut headers = IndexMap::new();
@@ -698,7 +698,7 @@ mod tests {
             partition_leader_epoch: -1,
             producer_id: -1,
             producer_epoch: -1,
-            timestamp_type: kafka_protocol::records::TimestampType::Creation,
+            timestamp_type: vayumq_client::kafka_protocol::records::TimestampType::Creation,
             offset: off,
             sequence: -1,
             timestamp: 1000 + off,

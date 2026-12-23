@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
-use kafka_protocol::messages::*;
-use kafka_protocol::protocol::{Request, StrBytes};
-use kafka_protocol::records::Record;
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use vayumq_client::kafka_protocol::messages::*;
+use vayumq_client::kafka_protocol::protocol::{Request, StrBytes};
+use vayumq_client::kafka_protocol::records::Record;
 
 use super::ops;
 use vayumq_client::{self as client, Conn};
@@ -655,7 +655,7 @@ impl Cluster {
         .await;
         Ok(Self::finish(&mut g, r)?
             .pop()
-            .map(|x| x.2)
+            .map(|x| x.records)
             .unwrap_or_default())
     }
 

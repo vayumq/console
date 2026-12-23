@@ -143,7 +143,9 @@ impl App {
                 .connect_timeout(Duration::from_secs(5));
             b = match c.tls_config()? {
                 Some(tls) => b.use_preconfigured_tls((*tls).clone()),
-                None => b.use_preconfigured_tls(crate::tls::client_config(None, None, None)?),
+                None => b.use_preconfigured_tls(
+                    (*vayumq_client::tls::client_config(None, None, None)?).clone(),
+                ),
             };
             let shared = (!c.login())
                 .then(|| c.security(None))

@@ -7,10 +7,10 @@
 
 use anyhow::{Result, bail};
 use bytes::Bytes;
-use kafka_protocol::records::Record;
 use regex_automata::meta::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vayumq_client::kafka_protocol::records::Record;
 
 pub const MASK: &str = "••••";
 
@@ -204,7 +204,7 @@ mod tests {
             partition_leader_epoch: -1,
             producer_id: -1,
             producer_epoch: -1,
-            timestamp_type: kafka_protocol::records::TimestampType::Creation,
+            timestamp_type: vayumq_client::kafka_protocol::records::TimestampType::Creation,
             offset: 0,
             sequence: -1,
             timestamp: 0,
@@ -233,7 +233,10 @@ mod tests {
         let wire = m.apply("t", r("\0\0\0\0\x02secret avro bytes"));
         assert_eq!(wire.value.as_deref(), Some(MASK.as_bytes()));
         let decoded = m.apply_value("t", Bytes::from_static(br#"{"email":"a@b.in","n":1}"#));
-        assert_eq!(&decoded[..], format!(r#"{{"email":"{MASK}","n":1}}"#).as_bytes());
+        assert_eq!(
+            &decoded[..],
+            format!(r#"{{"email":"{MASK}","n":1}}"#).as_bytes()
+        );
         assert!(Masker::new(&[MaskRule::default()]).is_err());
     }
 }

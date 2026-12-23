@@ -188,13 +188,13 @@ impl ClusterCfg {
         if !self.tls {
             return Ok(None);
         }
-        let c = crate::tls::client_config(
+        let c = vayumq_client::tls::client_config(
             self.ca.as_deref(),
             self.cert.as_deref(),
             self.key.as_deref(),
         )
         .with_context(|| format!("cluster {}", self.name))?;
-        Ok(Some(Arc::new(c)))
+        Ok(Some(c))
     }
 
     /// Connection security as `user` (None: the service account, or no SASL).
