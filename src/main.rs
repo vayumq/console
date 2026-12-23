@@ -5,6 +5,7 @@
 
 mod api;
 mod api_groups;
+mod api_schemas;
 mod config;
 mod decode;
 mod kafka;

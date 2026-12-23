@@ -310,6 +310,70 @@ await page.waitForURL(/\/groups$/);
 await page.getByRole("cell", { name: "fulfilment", exact: true }).waitFor();
 assert.equal(await page.getByRole("cell", { name: scratch, exact: true }).count(), 0);
 
+step("schemas: register, new version, diff, compatibility, references, delete");
+// The registry answers 404 for "no own compatibility setting", "new subject" and "only soft-deleted versions".
+const errorsBefore = errors.length;
+const subj = `e2e.orders-${Date.now()}-value`;
+const v1 = { type: "record", name: "Order", fields: [{ name: "id", type: "string" }, { name: "amount", type: "long" }] };
+const v2 = { ...v1, fields: [...v1.fields, { name: "currency", type: "string", default: "INR" }] };
+await page.goto(`${c}/schemas`);
+await page.getByRole("button", { name: "Register schema" }).click();
+await page.getByLabel("Subject", { exact: true }).fill(subj);
+await page.getByLabel("Schema", { exact: true }).fill(JSON.stringify(v1));
+await page.getByRole("button", { name: "Check compatibility" }).click();
+await page.getByText("New subject: nothing to check against.").waitFor();
+await page.getByRole("button", { name: "Register", exact: true }).click();
+await page.waitForURL(new RegExp(`/schemas/${subj.replace(/\./g, "\\.")}$`));
+await page.getByText('"amount"').first().waitFor();
+await page.getByRole("button", { name: "New version" }).click();
+await page.getByLabel("Schema", { exact: true }).fill(JSON.stringify({ ...v1, fields: [v1.fields[0], { name: "amount", type: "string" }] }));
+await page.getByRole("button", { name: "Check compatibility" }).click();
+await page.getByText(/^Not compatible/).waitFor();
+await page.getByLabel("Schema", { exact: true }).fill(JSON.stringify(v2));
+await page.getByRole("button", { name: "Check compatibility" }).click();
+await page.getByText("Compatible with the latest version.").waitFor();
+await page.getByRole("button", { name: "Register", exact: true }).click();
+await page.getByRole("option", { name: "v2" }).waitFor();
+await page.getByRole("tab", { name: "diff" }).click();
+await page.getByText(/^\d+ lines? removed, [1-9]\d* lines? added$/).waitFor();
+assert.ok((await page.locator("[class*=add]").count()) > 0);
+await shot("schema-diff");
+await page.getByRole("button", { name: "Compatibility" }).click();
+await page.getByLabel("Compatibility level").selectOption("FULL");
+await page.getByRole("button", { name: "Save" }).click();
+await page.getByText("compatibility FULL", { exact: false }).waitFor();
+
+step("schemas: a schema that references another");
+const ref = `${subj}-ref`;
+const made2 = await page.request.post(`${base}/api/clusters/${cluster}/registry/subjects/${ref}/versions`, {
+  data: { schema: JSON.stringify({ type: "record", name: "Wrap", fields: [{ name: "o", type: "Order" }] }), references: [{ name: "Order", subject: subj, version: 2 }] },
+});
+assert.equal(made2.status(), 200, await made2.text());
+await page.getByRole("tab", { name: "references" }).click();
+await page.getByRole("cell", { name: ref, exact: true }).waitFor();
+await page.getByRole("cell", { name: ref, exact: true }).click();
+await page.waitForURL(new RegExp(`/schemas/${ref.replace(/\./g, "\\.")}$`));
+await page.getByRole("tab", { name: "references" }).click();
+await page.getByRole("link", { name: subj }).waitFor();
+
+step("schemas: soft then hard delete");
+await page.getByRole("button", { name: "Delete subject" }).click();
+await page.getByRole("button", { name: "Delete", exact: true }).click();
+await page.getByRole("button", { name: "Delete for good" }).first().waitFor();
+await page.getByRole("button", { name: "Delete for good" }).first().click();
+await page.locator(".modal").getByRole("button", { name: "Delete for good" }).click();
+await page.waitForURL(/\/schemas$/);
+await page.goto(`${c}/schemas/${subj}`);
+await page.getByRole("button", { name: "delete version" }).click();
+await page.getByRole("button", { name: "Delete", exact: true }).click();
+await page.getByRole("option", { name: "v2 deleted" }).waitFor();
+for (const q of ["", "?permanent=true"]) assert.equal((await page.request.delete(`${base}/api/clusters/${cluster}/registry/subjects/${subj}${q}`)).status(), 200);
+await page.goto(`${c}/schemas`);
+await page.locator("tbody tr").first().waitFor();
+assert.equal(await page.getByRole("cell", { name: subj, exact: true }).count(), 0);
+await shot("schemas");
+errors.splice(errorsBefore, Infinity, ...errors.slice(errorsBefore).filter((e) => !/^404 \w+ .*\/registry\/|status of 404/.test(e)));
+
 assert.deepEqual(errors, [], "browser errors");
 await browser.close();
 console.log("ok");

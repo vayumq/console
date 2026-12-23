@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
 use crate::web::{ApiError, App, Ctx, bad, basic};
-use crate::{api_groups, scan};
+use crate::{api_groups, api_schemas, scan};
 
 type Res = Result<Json<Value>, ApiError>;
 type St = State<Arc<App>>;
@@ -63,6 +63,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route(
             "/clusters/{c}/groups/{g}/offsets/delete",
             post(api_groups::delete_offsets),
+        )
+        .route(
+            "/clusters/{c}/registry/{*rest}",
+            axum::routing::any(api_schemas::registry),
         )
 }
 

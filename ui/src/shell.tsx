@@ -38,6 +38,7 @@ const NAV: [string, Nav[]][] = [
     { label: "Topics", to: "/topics", key: "t" },
     { label: "Messages", to: "/messages", key: "m" },
     { label: "Consumer groups", to: "/groups", key: "c" },
+    { label: "Schemas", to: "/schemas", key: "r" },
   ]],
 ];
 
