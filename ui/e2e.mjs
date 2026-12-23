@@ -252,6 +252,63 @@ if (process.env.MASKED) {
   await page.getByRole("heading", { level: 1 }).waitFor();
   assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /^local-dev /);
 }
+step("groups: list, filter, lag trend");
+await page.goto(`${c}/groups`);
+await page.getByRole("cell", { name: "fulfilment", exact: true }).waitFor();
+await page.keyboard.press("/");
+await page.keyboard.type("analytics");
+assert.deepEqual(await page.locator("tbody tr td:first-child").allInnerTexts(), ["analytics-sink"]);
+await page.getByPlaceholder("filter by group or topic").fill("");
+await page.waitForFunction(() => /[+=−] (growing|steady|shrinking)/.test(document.body.innerText), null, { timeout: 20000 });
+await shot("groups");
+
+step("groups: a running group can't be reset");
+await page.getByRole("cell", { name: "fulfilment", exact: true }).click();
+await page.getByText("members", { exact: true }).first().waitFor();
+await page.getByRole("button", { name: "Reset offsets" }).click();
+await page.getByRole("button", { name: "Preview" }).click();
+await page.getByText(/stop its consumers first/).waitFor();
+assert.ok(await page.getByRole("button", { name: "Apply" }).isDisabled());
+await page.keyboard.press("Escape");
+
+step("groups: reset a stopped group, preview then apply");
+await page.goto(`${c}/groups/analytics-sink`);
+await page.getByText("No members", { exact: false }).waitFor();
+await page.getByRole("button", { name: "Reset offsets" }).click();
+await page.getByLabel("Move to").selectOption("earliest");
+await page.getByRole("button", { name: "Preview" }).click();
+await page.getByText(/behind goes from/).waitFor();
+await page.getByLabel("Move to").selectOption("latest");
+await page.getByRole("button", { name: "Preview" }).click();
+await page.getByText(/behind goes from [\d,]+ to 0\./).waitFor();
+await page.getByRole("button", { name: "Apply" }).click();
+await page.getByText(/^Done: \d+ partitions? moved\.$/).waitFor();
+await page.getByLabel("Move to").selectOption("shift");
+await page.getByLabel("Shift by (negative moves back)").fill("-500");
+await page.getByRole("button", { name: "Preview" }).click();
+await page.getByText(/behind goes from/).waitFor();
+assert.ok((await page.locator(".modal tbody tr").count()) > 0);
+await shot("group-reset");
+await page.getByRole("button", { name: "Apply" }).click();
+await page.getByText(/^Done: \d+ partitions? moved\.$/).waitFor();
+await page.keyboard.press("Escape");
+await page.locator("tbody tr").nth(1).waitFor();
+await shot("group");
+
+step("groups: delete offsets, then the group");
+const scratch = `e2e-scratch-${Date.now()}`;
+const made = await page.request.post(`${base}/api/clusters/${cluster}/groups/${scratch}/reset`, { data: { to: "latest", topic: "orders.v2", dry_run: false } });
+assert.equal(made.status(), 200, await made.text());
+await page.goto(`${c}/groups/${scratch}`);
+await page.getByRole("button", { name: "delete offsets", exact: true }).click();
+await page.getByRole("button", { name: "Delete offsets", exact: true }).click();
+await page.getByText("No committed offsets.").waitFor();
+await page.getByRole("button", { name: "Delete", exact: true }).click();
+await page.getByLabel("Group name").fill(scratch);
+await page.getByRole("button", { name: "Delete group" }).click();
+await page.waitForURL(/\/groups$/);
+await page.getByRole("cell", { name: "fulfilment", exact: true }).waitFor();
+assert.equal(await page.getByRole("cell", { name: scratch, exact: true }).count(), 0);
 
 assert.deepEqual(errors, [], "browser errors");
 await browser.close();

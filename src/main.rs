@@ -4,6 +4,7 @@
 //! vayu-console: a web console for VayuMQ and any Kafka-compatible cluster. See docs/DESIGN.md.
 
 mod api;
+mod api_groups;
 mod config;
 mod decode;
 mod kafka;

@@ -18,7 +18,7 @@ export const useGroups = (c: string) => useQuery({ queryKey: [c, "groups"], quer
 
 type Trend = "growing" | "shrinking" | "steady";
 /** Lag over the last minute of polls, per group: is it getting worse? */
-function useTrends(groups: Group[] | undefined): Record<string, Trend> {
+export function useTrends(groups: Group[] | undefined): Record<string, Trend> {
   const hist = useRef(new Map<string, { t: number; lag: number }[]>());
   const now = Date.now();
   for (const g of groups ?? []) {

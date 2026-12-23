@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+
+.body { padding: 18px 20px 24px; }
+.filter { display: flex; gap: 8px; align-items: center; }
+.topic td { background: #fcfcfc; font-weight: 500; }
+.plan { max-height: 280px; overflow: auto; border: 1px solid var(--rule); border-radius: 4px; }

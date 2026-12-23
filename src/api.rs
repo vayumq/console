@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
-use crate::scan;
 use crate::web::{ApiError, App, Ctx, bad, basic};
+use crate::{api_groups, scan};
 
 type Res = Result<Json<Value>, ApiError>;
 type St = State<Arc<App>>;
@@ -55,6 +55,15 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/clusters/{c}/topics/{t}/tail", get(tail))
         .route("/clusters/{c}/topics/{t}/produce", post(produce))
         .route("/clusters/{c}/groups", get(groups))
+        .route(
+            "/clusters/{c}/groups/{g}",
+            get(api_groups::group).delete(api_groups::delete_group),
+        )
+        .route("/clusters/{c}/groups/{g}/reset", post(api_groups::reset))
+        .route(
+            "/clusters/{c}/groups/{g}/offsets/delete",
+            post(api_groups::delete_offsets),
+        )
 }
 
 fn ok(v: Value) -> Res {
