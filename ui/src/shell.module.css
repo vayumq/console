@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+
+.shell { display: grid; grid-template-columns: 212px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 30px; height: 100vh; }
+.side { border-right: 1px solid var(--rule); padding: 16px 0 14px; display: flex; flex-direction: column; grid-row: 1 / 3; overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14.5px; padding: 0 18px; }
+.brand svg { width: 18px; height: 16px; flex: none; }
+.cl { margin: 16px 12px 8px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 4px; background: #fff; text-align: left; cursor: pointer; }
+.cl:hover { border-color: #c9ccd1; }
+.cl b { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; }
+.cl span { font: 11px var(--mono); color: var(--ink-3); }
+.grp { font: 10.5px var(--mono); color: var(--ink-3); letter-spacing: .06em; text-transform: uppercase; padding: 14px 18px 6px; }
+.nav { display: flex; justify-content: space-between; padding: 5px 18px; color: var(--ink-2); }
+.nav:hover { color: var(--ink); }
+.nav kbd { font: 10.5px var(--mono); color: var(--ink-3); }
+.on { color: var(--ink); font-weight: 500; background: var(--saffron-wash); box-shadow: inset 2px 0 0 var(--saffron-deep); }
+.who { margin-top: auto; padding: 12px 18px 0; border-top: 1px solid var(--rule); font-size: 12px; color: var(--ink-2); }
+.who b { font-weight: 600; }
+.who div { font: 11px var(--mono); color: var(--ink-3); margin-top: 3px; }
+.who button { font: 11px var(--mono); color: var(--ink-3); }
+.main { overflow: auto; display: flex; flex-direction: column; min-width: 0; }
+.cmd { grid-column: 2; border-top: 1px solid var(--rule); display: flex; align-items: center; gap: 22px; padding: 0 16px; font: 11px var(--mono); color: var(--ink-3); }
+.cmd b { color: var(--ink-2); font-weight: 400; }
+.live { margin-left: auto; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dotOn, .dotOff { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.dotOn { background: var(--saffron); }
+.dotOff { background: var(--rule); border: 1px solid var(--ink-3); }
+.path { height: 44px; flex: none; border-bottom: 1px solid var(--rule); display: flex; align-items: center; padding: 0 20px; font: 13px var(--mono); color: var(--ink-3); gap: 0; white-space: pre; }
+.path a:hover { color: var(--ink); }
+.path b { color: var(--ink); font-weight: 500; }
+.meta { margin-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acts { margin-left: auto; display: flex; gap: 8px; font-family: var(--sans); white-space: normal; }
+.center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.login { width: 360px; display: grid; gap: 14px; }
+.login label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.login input { height: 32px; border: 1px solid var(--rule); border-radius: 4px; padding: 0 10px; font: 13px var(--mono); }
+.login input:focus { outline: 0; border-color: var(--ink-2); }
+.login .btn { height: 32px; justify-content: center; }
+.pq { padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.pq input { width: 100%; border: 0; outline: 0; font: 13px var(--mono); }
+.plist { padding: 4px 0 6px; max-height: 50vh; overflow: auto; }
+.plist a { display: flex; justify-content: space-between; padding: 6px 16px; cursor: pointer; font-size: 13px; }
+.plist a span { font-size: 11px; }
+.psel { background: var(--saffron-wash); box-shadow: inset 2px 0 0 var(--saffron-deep); }

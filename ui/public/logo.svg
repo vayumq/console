@@ -1,0 +1,13 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (c) 2026 Cubiconix Technologies Private Limited -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 118" width="128" height="118" role="img" aria-label="VayuMQ vortex">
+  <path fill="#FF8700" d="M4 21 C25 8 63 4 94 10 C111 13 122 19 122 26
+         C122 39 95 47 65 51 C47 54 34 58 29 64
+         L22 53 C17 44 35 39 61 36 C89 33 111 29 112 24
+         C113 18 93 15 73 16 C49 17 26 23 13 33 Z
+         M80 50 C99 46 108 50 108 58 C108 70 88 75 71 79
+         C57 82 48 86 45 91 L38 81 C33 73 47 70 65 67
+         C82 64 96 60 96 56 C96 53 90 51 80 50 Z
+         M78 81 C90 77 97 79 95 86 C92 96 74 98 62 111
+         C57 103 62 97 73 91 C81 86 84 83 78 81 Z"/>
+</svg>
