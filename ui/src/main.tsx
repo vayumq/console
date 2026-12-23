@@ -15,6 +15,9 @@ import "./base.css";
 import { api, ApiError, type Session } from "./api";
 import { Shell } from "./shell";
 import { Overview } from "./overview";
+import { Topics } from "./topics";
+import { MessagesPage, Topic } from "./topic";
+import { Brokers } from "./brokers";
 
 const root = createRootRoute({ component: Outlet });
 
@@ -27,9 +30,25 @@ function Home() {
 const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
 const cluster = createRoute({ getParentRoute: () => root, path: "/c/$cluster", component: Shell });
 const overview = createRoute({ getParentRoute: () => cluster, path: "/", component: Overview });
+const brokers = createRoute({ getParentRoute: () => cluster, path: "/brokers", component: Brokers });
+const topics = createRoute({ getParentRoute: () => cluster, path: "/topics", component: Topics });
+
+export type MsgSearch = { tab?: string; from?: string; at?: string; partition?: string; where?: string; in?: string; limit?: number };
+const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
+const msgSearch = (s: Record<string, unknown>): MsgSearch => ({
+  tab: str(s.tab),
+  from: str(s.from),
+  at: str(s.at),
+  partition: str(s.partition),
+  where: str(s.where),
+  in: str(s.in),
+  limit: s.limit ? Number(s.limit) : undefined,
+});
+const topic = createRoute({ getParentRoute: () => cluster, path: "/topics/$topic", component: Topic, validateSearch: msgSearch });
+const messages = createRoute({ getParentRoute: () => cluster, path: "/messages", component: MessagesPage, validateSearch: (s: Record<string, unknown>) => ({ ...msgSearch(s), topic: str(s.topic) }) });
 
 const router = createRouter({
-  routeTree: root.addChildren([home, cluster.addChildren([overview])]),
+  routeTree: root.addChildren([home, cluster.addChildren([overview, brokers, topics, topic, messages])]),
   defaultNotFoundComponent: () => <p style={{ padding: 24 }}>No such page.</p>,
 });
 

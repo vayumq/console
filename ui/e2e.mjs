@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// End-to-end check of the console against a running cluster with traffic, in system Chrome.
+// Usage: node e2e.mjs [base URL] [cluster id]   (the console must run with --allow-writes)
+// Writes screenshots to ../docs/screens/ when SHOTS=1.
+
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+
+const base = process.argv[2] ?? "http://127.0.0.1:49080";
+const cluster = process.argv[3] ?? "local-dev";
+const shots = process.env.SHOTS === "1";
+const c = `${base}/c/${cluster}`;
+const browser = await chromium.launch({ channel: "chrome" });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+page.on("response", (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.request().method()} ${r.url()}`));
+const shot = (name) => shots && page.screenshot({ path: `../docs/screens/${name}.png` });
+const step = (s) => console.log(`- ${s}`);
+
+step("overview: headline, metrics, live charts, groups, brokers");
+await page.goto(c);
+await page.getByRole("heading", { level: 1 }).waitFor();
+assert.match(await page.getByRole("heading", { level: 1 }).innerText(), new RegExp(`^${cluster} (is healthy|needs attention|is partly down)`));
+for (const l of ["brokers", "partitions", "topics", "stored", "checks", "consumer groups by lag"]) await page.getByText(l, { exact: true }).first().waitFor();
+await page.waitForFunction(() => document.querySelectorAll("polyline").length === 4);
+await page.waitForTimeout(12000); // lag trends need a few polls
+await shot("overview");
+
+step("topics: list, filter, chips, keyboard");
+await page.keyboard.press("g");
+await page.keyboard.press("t");
+await page.waitForURL(/\/topics$/);
+await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
+await page.keyboard.press("/");
+await page.keyboard.type("orders");
+assert.deepEqual(await page.locator("tbody tr td:first-child").allInnerTexts(), ["orders.dlq", "orders.v2"]);
+await page.getByPlaceholder("filter by name").fill("");
+await page.getByRole("button", { name: "internal" }).click();
+assert.ok(!(await page.locator("tbody tr td:first-child").allInnerTexts()).includes("__vayu_cdc_state"));
+await page.getByRole("button", { name: "internal" }).click();
+
+step("topics: create one through the dialog");
+const name = `e2e.check-${Date.now()}`;
+await page.getByRole("button", { name: "New topic" }).click();
+await page.getByLabel("Name", { exact: true }).fill(name);
+await page.getByLabel("Partitions").fill("3");
+await page.getByRole("button", { name: "Create topic" }).click();
+await page.waitForURL(new RegExp(`/topics/${name.replace(".", "\\.")}`));
+await page.getByText("3 partitions", { exact: false }).waitFor();
+await page.goto(`${c}/topics`);
+await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
+await shot("topics");
+
+step("messages: newest page spans partitions");
+await page.goto(`${c}/topics/orders.v2`);
+const rows = page.locator("[class*=row]:not([class*=h]):not([class*=foot])");
+await rows.first().waitFor();
+const parts = new Set(await page.locator("[class*=log] [class*=row] > span:nth-child(2)").allInnerTexts());
+parts.delete("p");
+assert.ok(parts.size > 1, `newest page came from one partition only: ${[...parts]}`);
+
+step("messages: JSON field filter");
+await page.getByLabel("Filter messages").fill("status = PAID");
+await page.getByRole("button", { name: "Run" }).click();
+await page.waitForURL(/where=/);
+await page.getByText(/records? · scanned/).waitFor();
+const values = await page.locator("[class*=log] [class*=row] > span:nth-child(5)").allInnerTexts();
+assert.ok(values.length > 2 && values.slice(1, -1).every((v) => v.includes('"PAID"')), "filter let through a non-PAID record");
+
+step("messages: produce, then find it");
+await page.getByLabel("Filter messages").fill("");
+await page.getByRole("button", { name: "Run" }).click();
+await page.getByRole("button", { name: "Produce" }).click();
+await page.getByLabel("Key", { exact: true }).fill(name);
+await page.getByLabel("Value", { exact: true }).fill(JSON.stringify({ order_id: name, status: "PAID", amount: { value: 100, currency: "INR" } }));
+await page.getByLabel("Headers, one name: value per line").fill("source: e2e");
+await page.getByRole("button", { name: "Send", exact: true }).click();
+await page.getByText(/^Written to p\d+ @ \d+$/).waitFor();
+await page.keyboard.press("Escape");
+await page.getByLabel("Filter messages").fill(name);
+await page.getByRole("button", { name: "Run" }).click();
+await page.locator("[class*=log] [class*=row] > span:nth-child(4)", { hasText: name }).first().waitFor();
+await page.getByText("source", { exact: true }).waitFor();
+
+step("messages: live tail shows new records");
+await page.getByLabel("Filter messages").fill("");
+await page.getByRole("button", { name: "Run" }).click();
+await page.getByRole("button", { name: "Live tail" }).click();
+await page.waitForFunction(() => /tailing · [1-9][\d,]* records?/.test(document.body.innerText), null, { timeout: 15000 });
+await page.getByRole("button", { name: "Stop tail" }).click();
+await page.getByText(/records? · scanned/).waitFor();
+await page.locator("[class*=log] [class*=row]").nth(3).click();
+await shot("messages");
+
+step("topic tabs: partitions, consumers, config");
+await page.getByRole("tab", { name: "partitions" }).click();
+await page.getByRole("cell", { name: "11", exact: true }).waitFor();
+await page.getByRole("tab", { name: "consumers" }).click();
+await page.getByRole("cell", { name: "fulfilment" }).waitFor();
+await page.getByRole("tab", { name: "config" }).click();
+await page.getByRole("cell", { name: "retention.ms", exact: true }).waitFor();
+
+step("delete the topic made above");
+await page.goto(`${c}/topics/${name}`);
+await page.getByRole("button", { name: "Delete" }).click();
+await page.getByLabel("Topic name").fill(name);
+await page.getByRole("button", { name: "Delete topic" }).click();
+await page.waitForURL(/\/topics$/);
+await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
+assert.equal(await page.getByRole("cell", { name, exact: true }).count(), 0);
+
+assert.deepEqual(errors, [], "browser errors");
+await browser.close();
+console.log("ok");
