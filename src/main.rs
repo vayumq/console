@@ -5,6 +5,7 @@
 
 mod api;
 mod api_groups;
+mod api_schedule;
 mod api_schemas;
 mod api_security;
 mod config;

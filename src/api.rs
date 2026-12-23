@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
 use crate::web::{ApiError, App, Ctx, bad, basic};
-use crate::{api_groups, api_schemas, api_security, scan};
+use crate::{api_groups, api_schedule, api_schemas, api_security, scan};
 
 type Res = Result<Json<Value>, ApiError>;
 type St = State<Arc<App>>;
@@ -82,6 +82,7 @@ pub fn routes() -> Router<Arc<App>> {
             axum::routing::delete(api_security::delete_user),
         )
         .route("/clusters/{c}/quotas", get(api_security::quotas))
+        .route("/clusters/{c}/schedule", get(api_schedule::schedule))
 }
 
 fn ok(v: Value) -> Res {
@@ -138,7 +139,7 @@ async fn logout(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Re
 // VayuMQ admin ports
 
 /// GET `path` from every admin port of the cluster, as the session's user. One result per node.
-async fn admin_all(cx: &Ctx, path: &str) -> Vec<Result<Value, String>> {
+pub(crate) async fn admin_all(cx: &Ctx, path: &str) -> Vec<Result<Value, String>> {
     let calls = cx.t.cfg.admin.iter().map(|base| {
         let url = format!("{}{path}", base.trim_end_matches('/'));
         let mut rq = cx.t.http.get(&url);

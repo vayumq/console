@@ -423,6 +423,24 @@ await page.getByRole("tab", { name: "quotas" }).click();
 await page.getByText(/entit(y|ies) with quotas|DescribeClientQuotas/).waitFor();
 await shot("security-quotas");
 
+step("scheduled: schedule a message, see it pending");
+await page.goto(`${c}/topics/orders.dlq`);
+await page.getByRole("button", { name: "Produce" }).click();
+await page.getByLabel("Value", { exact: true }).fill('{"e2e": "scheduled"}');
+await page.getByLabel("Deliver").selectOption("after");
+await page.getByLabel("Delay in seconds").fill("3600");
+await page.getByRole("button", { name: "Send", exact: true }).click();
+await page.getByText(/^Scheduled: held in vayu\.schedule/).waitFor();
+await page.keyboard.press("Escape");
+await page.keyboard.press("g");
+await page.keyboard.press("d");
+await page.waitForURL(/\/scheduled$/);
+const drow = page.getByRole("row").filter({ has: page.getByRole("link", { name: "orders.dlq", exact: true }) });
+await drow.waitFor();
+assert.ok(Number((await drow.locator("td").nth(1).innerText()).replace(/,/g, "")) >= 1);
+await page.getByText("vayu.schedule partitions").waitFor();
+await shot("scheduled");
+
 assert.deepEqual(errors, [], "browser errors");
 await browser.close();
 console.log("ok");

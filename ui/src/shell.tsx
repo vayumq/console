@@ -41,6 +41,7 @@ const NAV: [string, Nav[]][] = [
     { label: "Consumer groups", to: "/groups", key: "c" },
     { label: "Schemas", to: "/schemas", key: "r" },
   ]],
+  ["VayuMQ", [{ label: "Scheduled", to: "/scheduled", key: "d", vayu: true }]],
 ];
 
 /** Which nav entry a path belongs to. */
