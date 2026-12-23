@@ -68,6 +68,9 @@ pub struct App {
     https: bool,
     sessions: Mutex<HashMap<String, Session>>,
     failures: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+    /// Parsed registry schemas by (cluster, user, schema id): each user only gets schemas the
+    /// registry gave them.
+    pub schemas: Mutex<HashMap<(String, String, i32), Arc<crate::decode::Parsed>>>,
 }
 
 /// A JSON error: `{"error": "..."}`, plus `"login": true` on 401.
@@ -103,6 +106,7 @@ pub fn bad(msg: impl Into<String>) -> ApiError {
 }
 
 /// What a request for one cluster runs as.
+#[derive(Clone)]
 pub struct Ctx {
     pub t: Arc<Target>,
     pub kafka: Arc<kafka::Cluster>,
@@ -159,6 +163,7 @@ impl App {
             https: cfg.tls.is_some(),
             sessions: Mutex::default(),
             failures: Mutex::default(),
+            schemas: Mutex::default(),
         }))
     }
 

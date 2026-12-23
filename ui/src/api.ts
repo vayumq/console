@@ -98,7 +98,9 @@ export type Topic = TopicRow & { id: string; partition_list: Partition[]; config
 
 export type Group = { group: string; state: string; protocol_type: string; members: number; topics: string[]; lag: number; committed: number };
 
-export type Bytesish = { text?: string; b64?: string; size: number; cut?: boolean } | null;
+/** Decoded with the Schema Registry (decoded), or why not (decode_error). */
+export type Decoded = { text: string; schema_id: number; kind: "avro" | "json" | "protobuf" };
+export type Bytesish = { text?: string; b64?: string; size: number; cut?: boolean; decoded?: Decoded; decode_error?: string } | null;
 export type Rec = { partition: number; offset: number; timestamp: number; key: Bytesish; value: Bytesish; headers: [string, Bytesish][] };
 export type Page = { records: Rec[]; scanned: number; stopped: string | null; truncated: boolean; filtered: boolean; count: number };
 

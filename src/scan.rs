@@ -160,6 +160,31 @@ fn contains_ci(hay: &[u8], needle: &str) -> bool {
 pub type ReadFut<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Record>>> + Send + 'a>>;
 
+/// What the caller does to each tail batch before it is sent (decode, then drop `wire`).
+pub type Post = dyn Fn(Vec<Value>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Value>> + Send>>
+    + Sync;
+
+/// Largest key or value kept whole for the registry decoder.
+const MAX_WIRE: usize = 1 << 20;
+
+/// Keys and values in the registry wire format (magic byte 0, then a schema id) also carry
+/// their whole, unmasked bytes as `wire` (base64), so the caller can decode them with the
+/// Schema Registry. The caller must remove `wire` before the record leaves the server.
+fn with_wire(mut rec: Value, raw: &(Option<Bytes>, Option<Bytes>)) -> Value {
+    use base64::Engine;
+    for (k, b) in [("key", &raw.0), ("value", &raw.1)] {
+        if let Some(b) = b
+            && b.len() > 5
+            && b.len() <= MAX_WIRE
+            && b[0] == 0
+            && rec[k].is_object()
+        {
+            rec[k]["wire"] = json!(base64::engine::general_purpose::STANDARD.encode(b));
+        }
+    }
+    rec
+}
+
 pub struct ScanOpts {
     pub limit: usize,
     pub value_bytes: usize,
@@ -250,11 +275,12 @@ pub async fn scan<'r>(
                 }
                 pos = r.offset + 1;
                 scanned += 1;
+                let raw = (r.key.clone(), r.value.clone());
                 let r = mask.apply(topic, r);
                 if !o.filter.matches(&r) {
                     continue;
                 }
-                let rec = record(p, &r, o.value_bytes);
+                let rec = with_wire(record(p, &r, o.value_bytes), &raw);
                 let size = rec.to_string().len();
                 got.push_back((rec, size));
                 bytes += size;
@@ -344,6 +370,7 @@ pub async fn tail(
     value_bytes: usize,
     tx: &mpsc::Sender<Bytes>,
     mut read: impl FnMut(i32, i64) -> ReadFut<'static>,
+    post: &Post,
 ) -> Result<()> {
     let until = Instant::now() + TAIL_FOR;
     let mut ping = Instant::now();
@@ -379,18 +406,20 @@ pub async fn tail(
                 }
                 *at = r.offset + 1;
                 read_any = true;
+                let raw = (r.key.clone(), r.value.clone());
                 let r = mask.apply(topic, r);
                 if !filter.matches(&r) {
                     continue;
                 }
                 if batch.len() < TAIL_BATCH {
-                    batch.push(record(*p, &r, value_bytes))
+                    batch.push(with_wire(record(*p, &r, value_bytes), &raw))
                 } else {
                     skipped += 1
                 }
             }
         }
         if !batch.is_empty() || skipped > 0 {
+            let batch = post(batch).await;
             let msg = format!(
                 "data: {}\n\n",
                 json!({"records": batch, "skipped": skipped})
@@ -552,6 +581,7 @@ pub async fn tail_topic(
     q: HashMap<String, String>,
     mask: Masker,
     tx: &mpsc::Sender<Bytes>,
+    post: &Post,
 ) -> Result<()> {
     let m = c.meta().await?;
     let mut q2 = q.clone();
@@ -565,13 +595,22 @@ pub async fn tail_topic(
         .collect();
     let f = Filter::from_query(&q)?;
     let (me, t) = (c.clone(), topic.clone());
-    tail(&topic, pos, &f, &mask, value_bytes(&q), tx, move |p, at| {
-        let (me, t) = (me.clone(), t.clone());
-        Box::pin(async move {
-            let m = me.meta().await?;
-            me.read(&m, &t, p, at).await
-        })
-    })
+    tail(
+        &topic,
+        pos,
+        &f,
+        &mask,
+        value_bytes(&q),
+        tx,
+        move |p, at| {
+            let (me, t) = (me.clone(), t.clone());
+            Box::pin(async move {
+                let m = me.meta().await?;
+                me.read(&m, &t, p, at).await
+            })
+        },
+        post,
+    )
     .await
 }
 

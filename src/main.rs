@@ -5,8 +5,10 @@
 
 mod api;
 mod config;
+mod decode;
 mod kafka;
 mod mask;
+mod registry;
 mod scan;
 mod tls;
 mod web;

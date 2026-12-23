@@ -9,6 +9,8 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+# Registry wire format (src/decode.rs), the same crates as the broker's registry.
+apache-avro = { version = "0.22", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio"] }
 base64 = "0.22"
 bytes = "1"
@@ -16,6 +18,8 @@ clap = { version = "4", features = ["derive", "env"] }
 hyper = "1"
 hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 include_dir = "0.7"
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = "0.10"
 # Kafka wire protocol: VayuMQ's copy of kafka-protocol (bounded decoder allocations), the same
 # one vayumq-client speaks. Both come from the broker repo until published; see CONTRIBUTING.md.
 vayumq-client = "0.4"

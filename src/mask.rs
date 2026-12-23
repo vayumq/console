@@ -92,6 +92,23 @@ impl Masker {
         }
         r
     }
+
+    /// The rules of `topic` on one value (a record value decoded with the registry).
+    pub fn apply_value(&self, topic: &str, mut v: Bytes) -> Bytes {
+        for rule in self
+            .rules
+            .iter()
+            .filter(|x| x.topic.as_ref().is_none_or(|t| t.is_match(topic)))
+        {
+            if let Some(path) = &rule.field {
+                v = mask_field(v, path);
+            }
+            if let Some(re) = &rule.pattern {
+                v = mask_re(re, v);
+            }
+        }
+        v
+    }
 }
 
 fn mask_re(re: &Regex, b: Bytes) -> Bytes {
@@ -113,7 +130,12 @@ fn mask_re(re: &Regex, b: Bytes) -> Bytes {
 }
 
 /// One name masks that field at any depth; a dot path (a.b.c) masks exactly that field.
+/// Registry wire-format values (Avro, Protobuf) can't be searched for fields, so a field rule
+/// hides them whole; the console decodes the unmasked bytes and masks the decoded JSON instead.
 fn mask_field(b: Bytes, path: &[String]) -> Bytes {
+    if b.len() > 5 && b[0] == 0 {
+        return Bytes::from_static(MASK.as_bytes());
+    }
     let Ok(mut v) = serde_json::from_slice::<Value>(&b) else {
         return b;
     };
@@ -206,6 +228,12 @@ mod tests {
             plain.value.as_deref(),
             Some(&b"no json, nothing to hide"[..])
         );
+        // Avro or Protobuf in the registry wire format: a field rule hides the whole value,
+        // and apply_value masks the decoded JSON.
+        let wire = m.apply("t", r("\0\0\0\0\x02secret avro bytes"));
+        assert_eq!(wire.value.as_deref(), Some(MASK.as_bytes()));
+        let decoded = m.apply_value("t", Bytes::from_static(br#"{"email":"a@b.in","n":1}"#));
+        assert_eq!(&decoded[..], format!(r#"{{"email":"{MASK}","n":1}}"#).as_bytes());
         assert!(Masker::new(&[MaskRule::default()]).is_err());
     }
 }

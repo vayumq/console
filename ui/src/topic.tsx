@@ -261,9 +261,10 @@ function Messages({ topic: t, onResend }: { topic: T; onResend?: (r: Rec) => voi
   );
 }
 
-const raw = (b: Bytesish) => (b == null ? "" : b.text ?? b.b64 ?? "");
+const raw = (b: Bytesish) => (b == null ? "" : b.decoded?.text ?? b.text ?? b.b64 ?? "");
 function show(b: Bytesish, n: number) {
   if (b == null) return <span className="dim">null</span>;
+  if (b.decoded) return b.decoded.text.slice(0, n);
   if (b.text == null) return <span className="dim">binary · {b.b64!.slice(0, n)}</span>;
   return b.text.slice(0, n);
 }
@@ -281,7 +282,7 @@ function Pager({ r, topic, onResend }: { r: Rec; topic: string; onResend?: (r: R
   const c = useCluster();
   const [copied, setCopied] = useState("");
   const v = r.value;
-  const json = isJson(v?.text);
+  const json = !!v?.decoded || isJson(v?.text);
   const copy = (what: string, s: string) => navigator.clipboard.writeText(s).then(() => (setCopied(what), setTimeout(() => setCopied(""), 1200)));
   const link = `${location.origin}/c/${enc(c.id)}/topics/${enc(topic)}?from=offset&at=${r.offset}&partition=${r.partition}&limit=1`;
   return (
@@ -293,7 +294,7 @@ function Pager({ r, topic, onResend }: { r: Rec; topic: string; onResend?: (r: R
           </span>
           <span>{stamp(r.timestamp)}</span>
           <span>
-            {v == null ? "tombstone" : v.text == null ? "binary, base64" : json ? "json" : "text"} · {v?.size ?? 0} B{v?.cut ? " (cut)" : ""}
+            {v == null ? "tombstone" : v.decoded ? `${v.decoded.kind} · schema ${v.decoded.schema_id}` : v.text == null ? "binary, base64" : json ? "json" : "text"} · {v?.size ?? 0} B{v?.cut && !v.decoded ? " (cut)" : ""}
           </span>
           <div className={st.acts}>
             <button className="chip" onClick={() => copy("value", raw(v))}>
@@ -302,19 +303,20 @@ function Pager({ r, topic, onResend }: { r: Rec; topic: string; onResend?: (r: R
             <button className="chip" onClick={() => copy("link", link)}>
               {copied === "link" ? "copied" : "link"}
             </button>
-            {onResend && c.writes && (
+            {onResend && c.writes && !v?.decoded && !r.key?.decoded && (
               <button className="chip" onClick={() => onResend(r)}>
                 send again
               </button>
             )}
           </div>
         </div>
-        <pre className={st.pre}>{v == null ? <span className="dim">null</span> : json ? <JsonText text={v.text!} /> : raw(v)}</pre>
+        {v?.decode_error && <div className="bad small" style={{ marginTop: 8 }}>Not decoded: {v.decode_error}</div>}
+        <pre className={st.pre}>{v == null ? <span className="dim">null</span> : json ? <JsonText text={raw(v)} /> : raw(v)}</pre>
       </div>
       <div className={st.meta}>
         <span className="lbl">key</span>
         <dl>
-          <dt>{r.key == null ? "" : r.key.text != null ? "text" : "base64"}</dt>
+          <dt>{r.key == null ? "" : r.key.decoded ? r.key.decoded.kind : r.key.text != null ? "text" : "base64"}</dt>
           <dd>{r.key == null ? <span className="dim">null</span> : raw(r.key)}</dd>
         </dl>
         <div className="lbl" style={{ marginTop: 14 }}>

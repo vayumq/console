@@ -427,9 +427,12 @@ async fn messages(
     Query(q): Q,
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    let v = scan::messages(&cx.kafka, &t, &q, &app.masker)
+    let mut v = scan::messages(&cx.kafka, &t, &q, &app.masker)
         .await
         .map_err(|e| bad(format!("{e:#}")))?;
+    if let Some(recs) = v["records"].as_array_mut() {
+        crate::registry::decode_records(&app, &cx, &t, recs).await;
+    }
     ok(v)
 }
 
@@ -442,8 +445,16 @@ async fn tail(
     let cx = app.ctx(&headers, &c)?;
     let (tx, rx) = mpsc::channel::<Bytes>(8);
     let mask = app.masker.clone();
+    let (a, c2, t2) = (app.clone(), cx.clone(), t.clone());
+    let post = move |mut batch: Vec<Value>| -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Value>> + Send>> {
+        let (a, c2, t2) = (a.clone(), c2.clone(), t2.clone());
+        Box::pin(async move {
+            crate::registry::decode_records(&a, &c2, &t2, &mut batch).await;
+            batch
+        })
+    };
     tokio::spawn(async move {
-        if let Err(e) = scan::tail_topic(cx.kafka.clone(), t, q, mask, &tx).await {
+        if let Err(e) = scan::tail_topic(cx.kafka.clone(), t, q, mask, &tx, &post).await {
             let _ = tx
                 .send(Bytes::from(format!(
                     "event: problem\ndata: {}\n\n",

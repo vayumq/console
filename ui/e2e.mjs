@@ -3,7 +3,11 @@
 // End-to-end check of the console against a running cluster with traffic, in system Chrome.
 // Usage: node e2e.mjs [base URL] [cluster id]   (the console must run with --allow-writes)
 // Writes screenshots to ../docs/screens/ when SHOTS=1. LOGIN="base cluster user password" also
-// checks the login form against a console whose cluster needs a SASL login.
+// checks the login form against a console whose cluster needs a SASL login. MASKED=base checks
+// masking and the cluster switcher on a console started with a config like this:
+//   [[cluster]] local-dev (registry on) + [[cluster]] secure (SASL, user alice)
+//   [[mask]] field = "customer", topic = "^orders\\."   [[mask]] field = "card"
+//   [[mask]] pattern = "4111-1111-1111-[0-9]{4}"
 
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -125,6 +129,23 @@ await page.getByText(/records? · scanned/).waitFor();
 await page.locator("[class*=log] [class*=row]").nth(3).click();
 await shot("messages");
 
+step("messages: registry decoding (Avro with a reference, Protobuf, JSON), no raw bytes leak");
+const bodies = [];
+const grab = (r) => r.url().includes("/messages?") && r.text().then((t) => bodies.push(t));
+page.on("response", grab);
+await page.goto(`${c}/topics/payments.avro`);
+await page.getByText(/^avro · schema \d+/).waitFor();
+assert.match(await page.locator("[class*=pre]").innerText(), /"currency": "INR"/);
+await page.goto(`${c}/messages?topic=events.proto&limit=50`);
+await page.getByText(/records? · scanned/).waitFor();
+const shown = await page.locator("[class*=log] [class*=row] > span:nth-child(5)").allInnerTexts();
+assert.ok(shown.some((v) => v.includes('"kind":"click"')) && shown.some((v) => v.includes('"note":"note')) && shown.some((v) => v.includes('"ok":true')), "protobuf/json not decoded");
+page.off("response", grab);
+assert.ok(bodies.length >= 2 && bodies.every((b) => !b.includes('"wire"')), "raw wire bytes reached the browser");
+await shot("decoded");
+await page.goto(`${c}/topics/orders.v2`);
+await page.getByText(/records? · scanned/).waitFor();
+
 step("topic tabs: partitions, consumers, config");
 await page.getByRole("tab", { name: "partitions" }).click();
 await page.getByRole("cell", { name: "11", exact: true }).waitFor();
@@ -167,6 +188,53 @@ if (process.env.LOGIN) {
   await page.getByRole("button", { name: "Log in" }).waitFor();
   // The wrong-password attempt is an expected 401.
   errors.splice(0, errors.length, ...errors.filter((e) => !/401|status of 401/.test(e)));
+}
+
+if (process.env.MASKED) {
+  const m = process.env.MASKED;
+  const seen = [];
+  const keep = (r) => r.url().includes("/api/") && r.text().then((t) => seen.push(t), () => {});
+  page.on("response", keep);
+  step("masking: a masked JSON field never reaches the browser, and search can't find it");
+  await page.goto(`${m}/c/local-dev/topics/orders.v2`);
+  await page.getByText(/records? · scanned/).waitFor();
+  assert.ok((await page.locator("[class*=log] [class*=row] > span:nth-child(5)").allInnerTexts()).slice(1, -1).every((v) => v.includes('"customer":"••••"')));
+  await page.getByLabel("Filter messages").fill("cus_0");
+  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByText(/^0 records · scanned [1-9]/).waitFor();
+  await page.getByLabel("Filter messages").fill("customer = cus_01234");
+  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByText(/^0 records · scanned [1-9]/).waitFor();
+  step("masking: decoded Avro field masked, raw bytes hidden");
+  await page.goto(`${m}/c/local-dev/topics/payments.avro`);
+  await page.getByText(/^avro · schema \d+/).waitFor();
+  assert.match(await page.locator("[class*=pre]").innerText(), /"card": "••••"/);
+  await page.getByLabel("Filter messages").fill("4111");
+  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByText(/^0 records · scanned [1-9]/).waitFor();
+  await shot("masked");
+  page.off("response", keep);
+  assert.ok(seen.length > 4 && seen.every((t) => !/cus_\d|4111-1111|"wire"/.test(t)), "masked data reached the browser");
+
+  step("clusters: switch to the SASL cluster, log in, switch back");
+  await page.goto(`${m}/c/local-dev`);
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  await page.getByTitle("Switch cluster").click();
+  await page.getByRole("dialog").getByText("secure", { exact: true }).click();
+  await page.getByLabel("User").fill("alice");
+  await page.getByLabel("Password").fill("alice-pw");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByText("Signed in as alice").waitFor();
+  assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /^secure /);
+  await page.keyboard.press("g");
+  await page.keyboard.press("t");
+  await page.getByRole("cell", { name: "secure.orders", exact: true }).waitFor();
+  assert.equal(await page.getByRole("cell", { name: "secret.payroll", exact: true }).count(), 0);
+  await page.getByTitle("Switch cluster").click();
+  await page.getByRole("dialog").getByText("local-dev", { exact: true }).click();
+  await page.getByText("No login").waitFor();
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /^local-dev /);
 }
 
 assert.deepEqual(errors, [], "browser errors");
