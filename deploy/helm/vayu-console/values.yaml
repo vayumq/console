@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Cubiconix Technologies Private Limited
+
+image:
+  repository: vayumq/console
+  tag: ""            # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# console.toml (clusters, masking rules). Files from existingSecret are under /etc/vayu-console/secret.
+config: |
+  [[cluster]]
+  name = "vayumq"
+  bootstrap = "vayumq:9092"
+  sasl = "SCRAM-SHA-512"
+
+# Secret with CA files or service-account passwords, mounted at /etc/vayu-console/secret.
+existingSecret: ""
+
+allowWrites: false
+
+# Required: a kubernetes.io/tls Secret. The console serves HTTPS itself; an ingress must
+# re-encrypt to it (TLS ends at the console).
+tls:
+  secretName: ""
+
+extraArgs: []
+
+service:
+  type: ClusterIP
+  port: 9080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []          # [{ host: console.example.com }]
+  tls: []
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }

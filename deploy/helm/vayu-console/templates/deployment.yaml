@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Cubiconix Technologies Private Limited
+{{- $tls := required "tls.secretName is required: the console serves HTTPS itself" .Values.tls.secretName }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-vayu-console
+  labels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  # Sessions live in memory: one replica.
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+      annotations:
+        checksum/config: {{ .Values.config | sha256sum }}
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532 }
+      containers:
+        - name: console
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --config=/etc/vayu-console/console.toml
+            - --listen=0.0.0.0:9080
+            - --tls-cert=/etc/vayu-console/tls/tls.crt
+            - --tls-key=/etc/vayu-console/tls/tls.key
+            {{- if .Values.allowWrites }}
+            - --allow-writes
+            {{- end }}
+            {{- range .Values.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - { name: https, containerPort: 9080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: https, scheme: HTTPS }
+          livenessProbe:
+            httpGet: { path: /healthz, port: https, scheme: HTTPS }
+            periodSeconds: 20
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/vayu-console/console.toml, subPath: console.toml }
+            - { name: tls, mountPath: /etc/vayu-console/tls, readOnly: true }
+            {{- if .Values.existingSecret }}
+            - { name: secret, mountPath: /etc/vayu-console/secret, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ .Release.Name }}-vayu-console }
+        - name: tls
+          secret: { secretName: {{ $tls }} }
+        {{- if .Values.existingSecret }}
+        - name: secret
+          secret: { secretName: {{ .Values.existingSecret }} }
+        {{- end }}

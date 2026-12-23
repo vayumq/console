@@ -7,7 +7,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, type Bytesish, type Config, type Page, type Rec, type Topic as T } from "./api";
 import type { MsgSearch } from "./main";
-import { PathBar, useCluster, useRowKeys, useTopics } from "./shell";
+import { PathBar, useCluster, useOverview, useRowKeys, useTopics } from "./shell";
 import { ErrorNote, JsonText, Modal, download, useSort } from "./ui";
 import { bytes, clock, duration, int, plural, stamp } from "./format";
 import st from "./topic.module.css";
@@ -333,11 +333,26 @@ function Pager({ r, topic, onResend }: { r: Rec; topic: string; onResend?: (r: R
   );
 }
 
+type PartAction = { kind: "add" } | { kind: "trim"; p: number | null } | { kind: "move"; p: number; replicas: number[] };
+
 function Partitions({ t }: { t: T }) {
+  const c = useCluster();
   const rows = useMemo(() => t.partition_list.map((p) => ({ ...p, messages: p.end - p.start })), [t]);
   const { sorted, th } = useSort(rows, "partition");
+  const [act, setAct] = useState<PartAction | null>(null);
+  const many = (useOverview(c.id).data?.brokers ?? 1) > 1;
   return (
     <div className={st.pad}>
+      {c.writes && (
+        <div className={st.cfgbar}>
+          <button className="btn" onClick={() => setAct({ kind: "add" })}>
+            Add partitions
+          </button>
+          <button className="btn" onClick={() => setAct({ kind: "trim", p: null })} disabled={t.internal}>
+            Delete records
+          </button>
+        </div>
+      )}
       <table className="t">
         <thead>
           <tr>
@@ -349,6 +364,7 @@ function Partitions({ t }: { t: T }) {
             {th("end", "end", true)}
             {th("messages", "messages", true)}
             {th("bytes", "size", true)}
+            {c.writes && <th />}
           </tr>
         </thead>
         <tbody>
@@ -362,11 +378,95 @@ function Partitions({ t }: { t: T }) {
               <td className="n">{int(p.end)}</td>
               <td className="n">{int(p.messages)}</td>
               <td className="n">{bytes(p.bytes)}</td>
+              {c.writes && (
+                <td className="r">
+                  {many && (
+                    <button className="link dim small" onClick={() => setAct({ kind: "move", p: p.partition, replicas: p.replicas })}>
+                      move
+                    </button>
+                  )}
+                  {"  "}
+                  <button className="link dim small" disabled={t.internal} onClick={() => setAct({ kind: "trim", p: p.partition })}>
+                    delete records
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
       </table>
+      {act && <PartitionDialog t={t} act={act} onClose={() => setAct(null)} />}
     </div>
+  );
+}
+
+/** Add partitions, delete records up to an offset, or move one partition's replicas. */
+function PartitionDialog({ t, act, onClose }: { t: T; act: PartAction; onClose: () => void }) {
+  const c = useCluster();
+  const qc = useQueryClient();
+  const [err, setErr] = useState<unknown>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const base = `/clusters/${enc(c.id)}/topics/${enc(t.name)}`;
+  const one = act.kind === "trim" && act.p != null ? t.partition_list.find((x) => x.partition === act.p) : undefined;
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    setErr(null);
+    try {
+      if (act.kind === "add") {
+        await api(`${base}/partitions`, "POST", { count: Number(f.count) });
+        setDone(`${t.name} now has ${f.count} partitions.`);
+      } else if (act.kind === "trim") {
+        const r = await api<{ partitions: { partition: number; low_watermark: number }[] }>(`${base}/delete-records`, "POST", { partition: act.p, offset: f.offset === "" ? -1 : Number(f.offset) });
+        setDone(`Deleted. New start: ${r.partitions.map((x) => `p${x.partition} @ ${x.low_watermark}`).join(", ")}`);
+      } else {
+        const replicas = f.replicas.split(/[\s,]+/).filter(Boolean).map(Number);
+        await api(`${base}/reassign`, "POST", { partition: act.p, replicas });
+        setDone("Reassignment started; the replicas list updates when it finishes.");
+      }
+      qc.invalidateQueries({ queryKey: [c.id] });
+    } catch (x) {
+      setErr(x);
+    }
+  };
+  const title = act.kind === "add" ? `Add partitions to ${t.name}` : act.kind === "trim" ? `Delete records from ${t.name}${act.p != null ? ` p${act.p}` : ""}` : `Move ${t.name} p${act.p}`;
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        {act.kind === "add" && (
+          <>
+            <p className="small">Partitions can only be added. Keys map to partitions by hash, so records with the same key may land in a new partition from now on.</p>
+            <label>
+              New total
+              <input name="count" type="number" min={t.partitions + 1} defaultValue={t.partitions + 1} required autoFocus />
+            </label>
+          </>
+        )}
+        {act.kind === "trim" && (
+          <>
+            <p className="small">Records before the offset are deleted for good. Leave it empty to delete everything{act.p == null ? " in every partition" : ""}.</p>
+            <label>
+              Delete before offset
+              <input name="offset" type="number" min={one?.start ?? 0} max={one?.end} placeholder={one ? `end (${one.end})` : "end of each partition"} autoFocus disabled={act.p == null} />
+            </label>
+          </>
+        )}
+        {act.kind === "move" && (
+          <label>
+            Replicas, broker ids, leader first
+            <input name="replicas" defaultValue={act.replicas.join(", ")} required autoFocus />
+          </label>
+        )}
+        <ErrorNote error={err} />
+        {done && <div className="note">{done}</div>}
+        <div className="row">
+          <button type="button" className="btn" onClick={onClose}>
+            Close
+          </button>
+          {!done && <button className={act.kind === "trim" ? "btn danger" : "btn go"}>{act.kind === "add" ? "Add" : act.kind === "trim" ? "Delete records" : "Move"}</button>}
+        </div>
+      </form>
+    </Modal>
   );
 }
 

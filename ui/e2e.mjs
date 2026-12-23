@@ -30,6 +30,16 @@ await page.waitForFunction(() => document.querySelectorAll("polyline").length ==
 await page.waitForTimeout(12000); // lag trends need a few polls
 await shot("overview");
 
+step("overview: connect snippets and diagnostics bundle");
+await page.getByRole("button", { name: "Connect" }).click();
+await page.getByText("bootstrap.servers=").waitFor();
+await page.getByRole("button", { name: "Go (franz-go)" }).click();
+await page.getByText("kgo.SeedBrokers(").waitFor();
+await page.keyboard.press("Escape");
+const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Diagnostics bundle" }).click()]);
+const bundle = JSON.parse(await (await import("node:fs/promises")).readFile(await dl.path(), "utf8"));
+assert.ok(bundle.overview.brokers >= 1 && bundle.topics.topics.length > 0 && Array.isArray(bundle.groups.groups) && bundle.live.length > 0);
+
 step("topics: list, filter, chips, keyboard");
 await page.keyboard.press("g");
 await page.keyboard.press("t");
@@ -51,6 +61,25 @@ await page.getByLabel("Partitions").fill("3");
 await page.getByRole("button", { name: "Create topic" }).click();
 await page.waitForURL(new RegExp(`/topics/${name.replace(".", "\\.")}`));
 await page.getByText("3 partitions", { exact: false }).waitFor();
+
+step("partitions: add one, move one, delete records");
+await page.getByRole("tab", { name: "partitions" }).click();
+await page.getByRole("button", { name: "Add partitions" }).click();
+await page.getByLabel("New total").fill("4");
+await page.getByRole("button", { name: "Add", exact: true }).click();
+await page.getByText(`${name} now has 4 partitions.`).waitFor();
+await page.keyboard.press("Escape");
+await page.getByText("4 partitions", { exact: false }).waitFor();
+if (await page.getByRole("button", { name: "move" }).count()) {
+  await page.getByRole("button", { name: "move" }).first().click();
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await page.getByText("Reassignment started").waitFor();
+  await page.keyboard.press("Escape");
+}
+await page.getByRole("button", { name: "delete records", exact: true }).first().click();
+await page.locator("[role=dialog]").getByRole("button", { name: "Delete records" }).click();
+await page.getByText(/^Deleted\. New start: p0 @ 0$/).waitFor();
+await page.keyboard.press("Escape");
 await page.goto(`${c}/topics`);
 await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
 await shot("topics");
@@ -112,6 +141,13 @@ await page.getByRole("button", { name: "Delete topic" }).click();
 await page.waitForURL(/\/topics$/);
 await page.getByRole("cell", { name: "orders.v2", exact: true }).waitFor();
 assert.equal(await page.getByRole("cell", { name, exact: true }).count(), 0);
+
+step("brokers: list and configs");
+await page.keyboard.press("g");
+await page.keyboard.press("b");
+await page.getByText(/^broker \d+ configs$/).waitFor();
+await page.getByRole("cell", { name: "log.retention.hours", exact: true }).waitFor();
+await shot("brokers");
 
 if (process.env.LOGIN) {
   const [lb, lc, user, pass] = process.env.LOGIN.split(" ");

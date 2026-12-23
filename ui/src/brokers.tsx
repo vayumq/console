@@ -62,6 +62,11 @@ export function Brokers() {
             ))}
           </tbody>
         </table>
+        {b.data?.apis && (
+          <p className="small dim" style={{ marginTop: 12 }}>
+            Kafka APIs this console uses on the cluster: <span className="mono">{b.data.apis.join(" · ")}</span>
+          </p>
+        )}
         <div className="lbl" style={{ marginTop: 22 }}>
           broker {id} configs
         </div>

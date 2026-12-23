@@ -3,13 +3,14 @@
 // Overview: a one-line plain-language health headline, the metric row, live charts, checks,
 // consumer groups by lag and the brokers.
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, type Brokers, type Group, type Overview as Ov } from "./api";
 import { PathBar, useCluster, useOverview, useTopics } from "./shell";
 import { useLive } from "./live";
 import { ErrorNote, Spark } from "./ui";
 import { bytes, int, plural, short, uptime } from "./format";
+import { Connect, useDiagnostics } from "./connect";
 import st from "./overview.module.css";
 
 export const useBrokers = (c: string) => useQuery({ queryKey: [c, "brokers"], queryFn: () => api<Brokers>(`/clusters/${enc(c)}/brokers`), refetchInterval: 10000 });
@@ -85,6 +86,8 @@ export function Overview() {
   const live = useLive(c.id);
   const trends = useTrends(gr.data?.groups);
   const tl = useTopics(c.id).data?.topics;
+  const [connect, setConnect] = useState(false);
+  const diagnostics = useDiagnostics(c);
   const s = live.samples;
   const last = s[s.length - 1];
   const o = ov.data;
@@ -105,7 +108,15 @@ export function Overview() {
   ];
   return (
     <>
-      <PathBar parts={["overview"]} meta={`${o.kind_label}${o.cluster_id ? ` · ${o.cluster_id}` : ""}`} />
+      <PathBar parts={["overview"]} meta={`${o.kind_label}${o.cluster_id ? ` · ${o.cluster_id}` : ""}`}>
+        <button className="btn" onClick={() => setConnect(true)}>
+          Connect
+        </button>
+        <button className="btn" onClick={diagnostics} title="Download what the console sees as one JSON file, for a support ticket">
+          Diagnostics bundle
+        </button>
+      </PathBar>
+      {connect && <Connect c={c} onClose={() => setConnect(false)} />}
       <div className={st.body}>
         <h1 className={st.head}>
           <span className={bad ? "bad" : ""}>{head}</span>

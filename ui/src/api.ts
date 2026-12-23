@@ -68,7 +68,7 @@ export type Broker = {
   maintenance: boolean | null;
   fenced: boolean | null;
 };
-export type Brokers = { brokers: Broker[]; controller: number; partitions: number; under_replicated: number; offline: number };
+export type Brokers = { brokers: Broker[]; controller: number; partitions: number; under_replicated: number; offline: number; apis?: string[] };
 
 export type TopicRow = {
   name: string;

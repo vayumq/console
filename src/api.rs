@@ -48,6 +48,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/clusters/{c}/topics/{t}/delete-records",
             post(delete_records),
         )
+        .route("/clusters/{c}/topics/{t}/reassign", post(reassign))
         .route("/clusters/{c}/topics/{t}/consumers", get(topic_consumers))
         .route("/clusters/{c}/topics/{t}/messages", get(messages))
         .route("/clusters/{c}/topics/{t}/tail", get(tail))
@@ -295,7 +296,9 @@ async fn live(
 
 async fn brokers(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    ok(cx.kafka.brokers().await?)
+    let mut v = cx.kafka.brokers().await?;
+    v["apis"] = json!(cx.kafka.api_names());
+    ok(v)
 }
 
 async fn broker(State(app): St, headers: HeaderMap, Path((c, id)): Path<(String, i32)>) -> Res {
@@ -374,6 +377,18 @@ async fn delete_records(
     let cx = app.ctx(&headers, &c)?;
     cx.write("topic.delete_records", &t)?;
     ok(cx.kafka.delete_records(&t, &v).await?)
+}
+
+/// Move one partition's replicas: {"partition": 0, "replicas": [1, 2, 3]}, or null replicas to cancel.
+async fn reassign(
+    State(app): St,
+    headers: HeaderMap,
+    Path((c, t)): Path<(String, String)>,
+    Json(v): Json<Value>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    cx.write("topic.reassign", &t)?;
+    ok(cx.kafka.reassign(&t, &v).await?)
 }
 
 /// Groups with committed offsets on this topic, with their lag on it.

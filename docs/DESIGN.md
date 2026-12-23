@@ -306,8 +306,10 @@ dev server proxies `/api` to the backend.
 Target under 15 MB. Frontend budget 250 KiB gzipped (React + TanStack Router + Query is ~80 KiB of
 that).
 
-**Docker**: multi-stage (node → rust → `gcr.io/distroless/static:nonroot`), one binary, runs as
-non-root, read-only root filesystem, port 9080, `HEALTHCHECK` on `/healthz`. Target under 20 MB.
+**Docker**: multi-stage (node, rust, `gcr.io/distroless/cc-debian13:nonroot`, like the broker),
+one binary, non-root, port 9080. Until vayumq-client is on crates.io, copy its crates to
+`.vayumq/crates` before `docker build`. Health: `/healthz` (Kubernetes probes; distroless has no
+shell for a `HEALTHCHECK`).
 
 **Helm** (`deploy/helm/vayu-console`), values:
 
@@ -320,7 +322,7 @@ non-root, read-only root filesystem, port 9080, `HEALTHCHECK` on `/healthz`. Tar
     service: { type: ClusterIP, port: 9080 }
     ingress: { enabled: false, className: "", hosts: [], tls: [] }
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
-    podSecurityContext: { runAsNonRoot: true, readOnlyRootFilesystem: true }
+    # The pod runs as uid 65532 with a read-only root filesystem; tls.secretName is required.
 
 TLS ends at the console: either the console serves HTTPS itself, or the ingress re-encrypts to
 it. There is no "trust the proxy" flag: anything inside the cluster could forge

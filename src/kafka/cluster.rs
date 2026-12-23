@@ -217,6 +217,14 @@ impl Cluster {
         Self::finish(&mut g, r)
     }
 
+    /// Names of the Kafka APIs the bootstrap broker offers that the console speaks.
+    pub fn api_names(&self) -> Vec<String> {
+        let keys = self.apis.lock().unwrap().clone();
+        keys.into_iter()
+            .map(|k| ApiKey::try_from(k).map_or(format!("api {k}"), |a| format!("{a:?}")))
+            .collect()
+    }
+
     pub fn supports(&self, key: ApiKey) -> bool {
         self.apis.lock().unwrap().contains(&(key as i16))
     }

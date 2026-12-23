@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Cubiconix Technologies Private Limited
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-vayu-console
+  labels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  type: {{ .Values.service.type }}
+  selector: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+  ports:
+    - { name: https, port: {{ .Values.service.port }}, targetPort: https }
