@@ -3,7 +3,7 @@
 
 # VayuMQ Console: design
 
-Status: phase 0 (design only). Nothing here is built yet.
+Status: v1 in progress. Built: shell, overview, brokers, topics, messages.
 
 `vayu-console` is one small program that manages a VayuMQ cluster, or any cluster that speaks the
 Kafka protocol (Apache Kafka, Redpanda, ...). It replaces the console inside the broker
@@ -322,22 +322,20 @@ non-root, read-only root filesystem, port 9080, `HEALTHCHECK` on `/healthz`. Tar
     resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
     podSecurityContext: { runAsNonRoot: true, readOnlyRootFilesystem: true }
 
-When ingress terminates TLS, the pod binds non-loopback without TLS; the chart then passes
-`--trust-proxy-tls` (accepts plain HTTP only with `X-Forwarded-Proto: https`) instead of
-`--insecure-no-auth`, so login stays required.
+TLS ends at the console: either the console serves HTTPS itself, or the ingress re-encrypts to
+it. There is no "trust the proxy" flag: anything inside the cluster could forge
+`X-Forwarded-Proto`.
 
-## 5. Code layout (planned)
+## 5. Code layout
 
-    Cargo.toml            vayumq-client = "0.6", axum, tokio, serde, include_dir, tower-http, clap
-    src/main.rs           flags, config, bind rule, serve
-    src/config.rs         console.toml
-    src/session.rs        login, cookies, per-session connections, Host/Origin checks
-    src/api.rs            routes and handlers
-    src/cluster.rs        Kafka calls (metadata cache, leaders, offsets, groups) on vayumq-client
-    src/scan.rs           message scan, filters, tail, masking (ported from ops.rs / settings.rs)
-    src/decode.rs         Schema Registry wire format: Avro, JSON Schema, Protobuf
-    src/registry.rs       registry and admin-port HTTP
-    ui/                   Vite + React + TS, TanStack Router + Query, CSS modules, no component kit
+    src/main.rs, config.rs   flags, console.toml, the bind rule
+    src/web.rs               sessions, login, Host/Origin checks, headers, static files, TLS listener
+    src/api.rs               routes and handlers
+    src/kafka/               admin layer (metadata cache, leaders, offsets, groups, configs, ACLs);
+                             moves into vayumq-client phase 2. Connections come from vayumq-client.
+    src/scan.rs, mask.rs     message scan, filters, tail, produce, masking; no console-only deps
+    src/decode.rs            (next) registry wire format; no console-only deps, later crates/vayumq-schema
+    ui/                      Vite + React + TS, TanStack Router + Query, CSS modules
 
 ## 6. Visual directions
 
@@ -354,5 +352,13 @@ When ingress terminates TLS, the pod binds non-loopback without TLS; the chart t
   visual, least dense.
 
 All use white, ink, saffron (#FF9933 / #E8590C) only for the live line, the selection and
-warnings, General Sans for text and DM Mono for numbers and code; no icons, gradients or cards
-with shadows.
+warnings, DM Mono for numbers and code; no icons, gradients or cards with shadows.
+
+Picked: **B**, with C's one-line health headline above the metric row of the overview. Text is
+IBM Plex Sans (OFL), numbers and code DM Mono, both embedded. Dark theme comes after v1.
+
+## 7. Follow-ups
+
+* Admin port: per-node fenced/maintenance in `/v1/overview`, and `/v1/topics/{t}` segment details.
+* vayumq-client: `DescribeClientQuotas` is not in its API list yet (needed for the quotas view).
+* Dark theme.
