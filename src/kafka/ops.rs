@@ -738,31 +738,6 @@ pub fn reassign_result(r: &AlterPartitionReassignmentsResponse) -> Result<Value>
     Ok(json!({"ok": true}))
 }
 
-/// Moves in progress: `{"moves": [{"topic", "partition", "replicas", "adding", "removing"}]}`.
-pub fn reassignments(r: &ListPartitionReassignmentsResponse) -> Result<Value> {
-    if r.error_code != 0 {
-        bail!(
-            "{}",
-            r.error_message
-                .as_deref()
-                .map(str::to_string)
-                .unwrap_or_else(|| err_name(r.error_code))
-        );
-    }
-    let ids = |v: &[BrokerId]| v.iter().map(|b| b.0).collect::<Vec<_>>();
-    let moves: Vec<Value> = r
-        .topics
-        .iter()
-        .flat_map(|t| {
-            t.partitions.iter().map(move |p| {
-                json!({"topic": t.name.as_str(), "partition": p.partition_index, "replicas": ids(&p.replicas),
-                       "adding": ids(&p.adding_replicas), "removing": ids(&p.removing_replicas)})
-            })
-        })
-        .collect();
-    Ok(json!({ "moves": moves }))
-}
-
 pub fn config_row(c: describe_configs_response::DescribeConfigsResourceResult) -> Value {
     // ConfigSource: 1 topic override, 2 dynamic broker, 3 dynamic default broker, 4 static broker,
     // 5 default, 6 dynamic broker logger, 7 client metrics, 8 group.

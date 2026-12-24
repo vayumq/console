@@ -579,20 +579,6 @@ impl Cluster {
         Ok(x.configs.into_iter().map(ops::config_row).collect())
     }
 
-    /// All configs of a topic (DescribeConfigs rows: name, value, source, ...).
-    pub async fn topic_configs(&self, topic: &str) -> Result<Vec<Value>> {
-        self.describe_configs(2, topic, BOOTSTRAP).await
-    }
-
-    /// A topic's effective value of one config (None when not reported).
-    pub async fn topic_config(&self, topic: &str, key: &str) -> Result<Option<String>> {
-        let rows = self.topic_configs(topic).await?;
-        Ok(rows
-            .into_iter()
-            .find(|r| r["name"] == key)
-            .and_then(|r| r["value"].as_str().map(str::to_string)))
-    }
-
     pub async fn topic(&self, name: &str) -> Result<Option<Value>> {
         let m = self.meta().await?;
         let Some(t) = m.topic(name) else {
@@ -1057,20 +1043,6 @@ impl Cluster {
             self.name
         );
         Ok(out)
-    }
-
-    pub async fn reassignments(&self) -> Result<Value> {
-        if !self.supports(ApiKey::ListPartitionReassignments) {
-            return Ok(json!({"moves": [], "unsupported": true}));
-        }
-        ops::reassignments(
-            &self
-                .call(
-                    BOOTSTRAP,
-                    ListPartitionReassignmentsRequest::default().with_topics(None),
-                )
-                .await?,
-        )
     }
 
     // -----------------------------------------------------------------------

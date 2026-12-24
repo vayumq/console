@@ -22,7 +22,7 @@ prost-reflect = { version = "0.16", features = ["serde"] }
 protox = "0.10"
 # Kafka client and wire protocol (re-exported as vayumq_client::kafka_protocol). Local path
 # until published; see CONTRIBUTING.md.
-vayumq-client = "0.4"
+vayumq-client = { git = "https://github.com/vayumq/vayumq", tag = "v0.6.0" }
 regex-automata = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

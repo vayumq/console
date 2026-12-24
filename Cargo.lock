@@ -2049,7 +2049,8 @@ dependencies = [
 
 [[package]]
 name = "vayumq-client"
-version = "0.4.0"
+version = "0.6.0"
+source = "git+https://github.com/vayumq/vayumq?tag=v0.6.0#abf6dc0e234e702b15c48686cb85dd397bf5ad6c"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2072,6 +2073,7 @@ dependencies = [
 [[package]]
 name = "vayumq-protocol"
 version = "0.18.1"
+source = "git+https://github.com/vayumq/vayumq?tag=v0.6.0#abf6dc0e234e702b15c48686cb85dd397bf5ad6c"
 dependencies = [
  "anyhow",
  "bytes",

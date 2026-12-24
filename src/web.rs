@@ -28,7 +28,7 @@ use serde_json::json;
 
 use crate::config::{ClusterCfg, Config};
 use crate::kafka;
-use crate::mask::{MaskRule, Masker};
+use crate::mask::Masker;
 
 const COOKIE: &str = "vayu_console";
 const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
@@ -62,7 +62,6 @@ struct Session {
 pub struct App {
     pub targets: Vec<Arc<Target>>,
     pub masker: Masker,
-    pub mask_rules: Vec<MaskRule>,
     /// Reachable from other machines.
     public: bool,
     https: bool,
@@ -160,7 +159,6 @@ impl App {
         Ok(Arc::new(App {
             targets,
             masker: Masker::new(&cfg.masks)?,
-            mask_rules: cfg.masks.clone(),
             public: !cfg.listen.ip().is_loopback(),
             https: cfg.tls.is_some(),
             sessions: Mutex::default(),
