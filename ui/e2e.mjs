@@ -154,7 +154,9 @@ await page.getByRole("cell", { name: "fulfilment" }).waitFor();
 await page.getByRole("tab", { name: "config" }).click();
 await page.getByRole("cell", { name: "retention.ms", exact: true }).waitFor();
 await page.getByRole("tab", { name: "acls" }).click();
-await page.getByText("This cluster runs without an authorizer").waitFor();
+// Works with and without an authorizer on the cluster.
+const authz = (await (await page.request.get(`${base}/api/clusters/${cluster}/acls`)).json()).authorizer;
+await (authz ? page.getByRole("tabpanel").or(page.locator("table, .empty")).first() : page.getByText("This cluster runs without an authorizer")).waitFor();
 
 step("delete the topic made above");
 await page.goto(`${c}/topics/${name}`);
@@ -397,26 +399,28 @@ await urow.getByRole("button", { name: "delete" }).click();
 await page.getByRole("button", { name: "Delete user" }).click();
 await page.getByRole("cell", { name: who, exact: true }).waitFor({ state: "detached" });
 
-step("security: ACLs, create, filter, delete");
-await page.getByRole("tab", { name: "acls" }).click();
-await page.getByRole("button", { name: "New ACL" }).click();
-await page.getByLabel("Principal").fill(`User:${who}`);
-await page.getByLabel("Operation").selectOption({ label: "write" });
-await page.getByLabel("Pattern").selectOption("4");
-await page.getByLabel("Name (* for all)").fill("orders.");
-await page.getByRole("button", { name: "Create ACL" }).click();
-const arow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: `User:${who}`, exact: true }) });
-await arow.getByRole("cell", { name: "prefixed" }).waitFor();
-await page.getByPlaceholder("filter by principal or resource").fill(who);
-assert.equal(await page.locator("tbody tr").count(), 1);
-await page.getByPlaceholder("filter by principal or resource").fill("");
-await page.getByRole("button", { name: "deny", exact: true }).click();
-assert.equal(await arow.count(), 0);
-await page.getByRole("button", { name: "deny", exact: true }).click();
-await shot("security-acls");
-await arow.getByRole("button", { name: "delete" }).click();
-await page.getByRole("button", { name: "Delete ACL" }).click();
-await arow.waitFor({ state: "detached" });
+if (authz) {
+  step("security: ACLs, create, filter, delete");
+  await page.getByRole("tab", { name: "acls" }).click();
+  await page.getByRole("button", { name: "New ACL" }).click();
+  await page.getByLabel("Principal").fill(`User:${who}`);
+  await page.getByLabel("Operation").selectOption({ label: "write" });
+  await page.getByLabel("Pattern").selectOption("4");
+  await page.getByLabel("Name (* for all)").fill("orders.");
+  await page.getByRole("button", { name: "Create ACL" }).click();
+  const arow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: `User:${who}`, exact: true }) });
+  await arow.getByRole("cell", { name: "prefixed" }).waitFor();
+  await page.getByPlaceholder("filter by principal or resource").fill(who);
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await page.getByPlaceholder("filter by principal or resource").fill("");
+  await page.getByRole("button", { name: "deny", exact: true }).click();
+  assert.equal(await arow.count(), 0);
+  await page.getByRole("button", { name: "deny", exact: true }).click();
+  await shot("security-acls");
+  await arow.getByRole("button", { name: "delete" }).click();
+  await page.getByRole("button", { name: "Delete ACL" }).click();
+  await arow.waitFor({ state: "detached" });
+}
 
 step("security: quotas (read-only)");
 await page.getByRole("tab", { name: "quotas" }).click();
