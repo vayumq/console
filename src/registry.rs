@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Cubiconix Technologies Private Limited
 
-//! Decoding message keys and values with the cluster's Schema Registry, as the logged-in user.
+//! Decoding and encoding message keys and values with the cluster's Schema Registry, as the
+//! logged-in user.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use base64::Engine;
 use bytes::Bytes;
 use serde_json::{Value, json};
 
-use crate::decode::{Parsed, Source, header as wire_header};
+use crate::decode::{Parsed, Source, header as wire_header, message};
 use crate::web::{App, Ctx, basic};
 
 /// One registry GET as the session's user.
@@ -65,7 +66,7 @@ async fn fetch(cx: &Ctx, base: &str, id: i32) -> Result<Parsed, String> {
     })
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -81,6 +82,7 @@ fn urlencode(s: &str) -> String {
 /// they hide anything the raw bytes are hidden too.
 pub async fn decode_records(app: &App, cx: &Ctx, topic: &str, recs: &mut [Value]) {
     let mut failed: HashMap<i32, String> = HashMap::new();
+    let masker = app.masker(cx);
     for r in recs.iter_mut() {
         for k in ["key", "value"] {
             let Some(wire) = r[k].as_object_mut().and_then(|o| o.remove("wire")) else {
@@ -107,24 +109,58 @@ pub async fn decode_records(app: &App, cx: &Ctx, topic: &str, recs: &mut [Value]
             };
             match parsed.decode(payload) {
                 Ok(v) => {
-                    let plain = Bytes::from(v.to_string());
-                    let shown = app.masker.apply_value(topic, plain.clone());
+                    // JSON as it was sent: parsing would round very large numbers.
+                    let plain = match &*parsed {
+                        Parsed::Json(_) => Bytes::copy_from_slice(payload),
+                        _ => Bytes::from(v.to_string()),
+                    };
+                    let shown = masker.apply_value(topic, plain.clone());
+                    r[k]["masked"] = json!(shown != plain);
                     if shown != plain {
                         let o = r[k].as_object_mut().expect("checked above");
                         o.remove("b64");
                         o.insert("text".into(), json!("(raw bytes hidden by masking rules)"));
                     }
-                    let kind = match *parsed {
-                        Parsed::Avro(_) => "avro",
-                        Parsed::Json => "json",
-                        Parsed::Protobuf(_) => "protobuf",
+                    let (kind, name) = match &*parsed {
+                        Parsed::Avro(_) => ("avro", None),
+                        Parsed::Json(_) => ("json", None),
+                        Parsed::Protobuf(file) => {
+                            let m = message(file, &mut &payload[..]).ok();
+                            ("protobuf", m.map(|m| m.full_name().to_string()))
+                        }
                     };
-                    r[k]["decoded"] = json!({"text": String::from_utf8_lossy(&shown), "schema_id": id, "kind": kind});
+                    r[k]["decoded"] = json!({"text": String::from_utf8_lossy(&shown), "schema_id": id, "kind": kind, "message": name});
                 }
                 Err(e) => r[k]["decode_error"] = json!(format!("schema {id}: {e}")),
             }
         }
     }
+}
+
+/// Schema `id`, for a request about that schema only.
+async fn one(app: &App, cx: &Ctx, id: i64) -> Result<Arc<Parsed>, String> {
+    let base = cx.t.cfg.registry.as_deref().ok_or(
+        "no Schema Registry for this cluster: start the console with --registry URL, or send plain text",
+    )?;
+    let id = i32::try_from(id).map_err(|_| format!("{id} is not a schema id"))?;
+    schema(app, cx, base, id, &mut HashMap::new()).await
+}
+
+/// Protobuf message names of schema `id` (empty for Avro and JSON Schema).
+pub async fn message_names(app: &App, cx: &Ctx, id: i64) -> Result<Vec<String>, String> {
+    Ok(one(app, cx, id).await?.message_names())
+}
+
+/// `text` (JSON) as a record's key or value in the registry wire format, with the schema
+/// `{"id": 7, "message": "shop.Order"}`.
+pub async fn encode(app: &App, cx: &Ctx, how: &Value, text: &str) -> Result<Bytes, String> {
+    let id = how["id"].as_i64().ok_or("the schema needs an id")?;
+    let parsed = one(app, cx, id).await?;
+    let payload = parsed.encode(text, how["message"].as_str())?;
+    let mut out = vec![0];
+    out.extend((id as i32).to_be_bytes());
+    out.extend(payload);
+    Ok(out.into())
 }
 
 async fn schema(

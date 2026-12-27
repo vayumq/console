@@ -2,22 +2,25 @@
 // Copyright (c) 2026 Cubiconix Technologies Private Limited
 // Topics: a filterable, sortable list with live rates, and the create-topic dialog.
 
+import { usePage, Capped } from "./pages";
+import { announce } from "./notch";
 import { useCallback, useMemo, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, enc, type TopicRow } from "./api";
-import { PathBar, useCluster, useRowKeys, useTopics } from "./shell";
+import { whyNot, PathBar, useCluster, useOverview, useRowKeys, useTopics, useUrl } from "./shell";
 import { useGroups } from "./overview";
 import { topicRates, useLive } from "./live";
-import { ErrorNote, Modal, useSort } from "./ui";
-import { bytes, duration, int, short } from "./format";
+import { Icon } from "./icons";
+import { ErrorNote, Modal, Tile, useSort, Empty, Loading } from "./ui";
+import { bytes, cleanup, duration, int, plural, short } from "./format";
 import st from "./topics.module.css";
 
-const CHIPS = ["user", "internal", "compacted", "under-replicated", "empty"] as const;
+const CHIPS = ["internal", "compacted", "under-replicated", "empty"] as const;
 type Chip = (typeof CHIPS)[number];
 
 function keep(t: TopicRow, on: Set<Chip>): boolean {
-  if (!on.has(t.internal ? "internal" : "user")) return false;
+  if (t.internal && !on.has("internal")) return false;
   if (on.has("compacted") && !t.cleanup_policy?.includes("compact")) return false;
   if (on.has("under-replicated") && !t.under_replicated) return false;
   if (on.has("empty") && t.messages) return false;
@@ -29,8 +32,9 @@ export function Topics() {
   const q = useTopics(c.id);
   const groups = useGroups(c.id).data?.groups;
   const rates = topicRates(useLive(c.id).samples);
-  const [text, setText] = useState("");
-  const [on, setOn] = useState(new Set<Chip>(["user", "internal"]));
+  const [text, setText] = useUrl("find");
+  const [show, setShow] = useUrl("show");
+  const on = useMemo(() => new Set(show.split(",") as Chip[]), [show]);
   const [create, setCreate] = useState(false);
   const nav = useNavigate();
 
@@ -42,80 +46,98 @@ export function Topics() {
       .filter((t) => keep(t, on) && t.name.toLowerCase().includes(tl))
       .map((t) => ({ ...t, rate: rates[t.name] ?? 0, groups: g.get(t.name) ?? 0 }));
   }, [q.data, groups, rates, text, on]);
-  const { sorted, th } = useSort(rows, "name");
+  const { sorted, th, key, down } = useSort(rows, "messages", true);
+  const { shown, pager, page } = usePage(sorted, `${text} ${[...on]} ${key} ${down}`);
   const most = Math.max(1, ...sorted.map((t) => t.bytes ?? 0));
-  const open = useCallback((i: number) => sorted[i] && nav({ to: "/c/$cluster/topics/$topic", params: { cluster: c.id, topic: sorted[i].name } }), [sorted, nav, c.id]);
-  const [sel, setSel] = useRowKeys(sorted.length, open);
+  const open = useCallback((i: number) => shown[i] && nav({ to: "/c/$cluster/topics/$topic", params: { cluster: c.id, topic: shown[i].name } }), [shown, nav, c.id]);
+  const [sel, setSel] = useRowKeys(shown.length, open, page);
   const toggle = (k: Chip) => {
     const n = new Set(on);
     if (n.has(k)) n.delete(k);
     else n.add(k);
-    setOn(n);
+    setShow(CHIPS.filter((x) => n.has(x)).join(","));
   };
+  const all = q.data?.topics ?? [];
+  const hidden = on.has("internal") ? 0 : all.filter((t) => t.internal).length;
+  const partitions = all.reduce((s, t) => s + t.partitions, 0);
 
   return (
     <>
-      <PathBar parts={["topics"]} meta={q.data ? int(q.data.topics.length) : ""}>
-        <button className="btn" disabled={!c.writes} title={c.writes ? "" : "The console runs read-only (start it with --allow-writes)"} onClick={() => setCreate(true)}>
+      <PathBar parts={["topics"]} meta={q.data ? `${plural(q.data.total, "topic")}, ${plural(partitions, "partition")}` : ""}>
+        <button className="btn go" disabled={!c.writes} title={c.writes ? "" : whyNot(c)} onClick={() => setCreate(true)}>
+          <Icon name="plus" />
           New topic
         </button>
       </PathBar>
-      <div className={st.body}>
-        <div className={st.filter}>
-          <label className="field" style={{ width: 360 }}>
-            /
-            <input data-filter value={text} onChange={(e) => (setText(e.target.value), setSel(-1))} placeholder="filter by name" aria-label="Filter topics by name" />
+      <div className="page">
+        <div className="tools">
+          <label className="field" style={{ width: 320 }}>
+            <Icon name="search" />
+            <input data-filter value={text} onChange={(e) => (setText(e.target.value), setSel(-1))} placeholder="Find a topic" aria-label="Filter topics by name" />
           </label>
           {CHIPS.map((k) => (
             <button key={k} className={`chip ${on.has(k) ? "on" : ""}`} onClick={() => toggle(k)} aria-pressed={on.has(k)}>
-              {k}
+              {k} {q.data && <small aria-hidden="true">{all.filter((t) => (k === "internal" || !t.internal) && keep(t, new Set([k, "internal"]))).filter((t) => k !== "internal" || t.internal).length}</small>}
             </button>
           ))}
-          <span className="dim mono small" style={{ marginLeft: "auto" }}>
-            j/k to move · enter to open
+          <span className="dim end">
+            {hidden ? `${plural(hidden, "internal topic")} hidden` : ""}
           </span>
         </div>
-        {q.error && <ErrorNote error={q.error} />}
-        <table className="t" style={{ marginTop: 12 }}>
-          <thead>
-            <tr>
-              {th("name", "name")}
-              {th("partitions", "parts", true)}
-              {th("replication", "rf", true)}
-              {th("messages", "messages", true)}
-              {th("bytes", "size", true)}
-              <th>share of stored</th>
-              {th("retention_ms", "retention")}
-              {th("cleanup_policy", "cleanup")}
-              {th("rate", "in/s", true)}
-              {th("groups", "groups", true)}
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((t, i) => (
-              <tr key={t.name} className={`click ${i === sel ? "sel" : ""}`} onClick={() => open(i)}>
-                <td className={t.internal ? "dim" : ""}>
-                  {t.name}
-                  {t.under_replicated ? <span className="warn mono small"> · {t.under_replicated} under-replicated</span> : null}
-                </td>
-                <td className="n">{t.partitions}</td>
-                <td className="n">{t.replication}</td>
-                <td className="n">{int(t.messages)}</td>
-                <td className="n">{bytes(t.bytes)}</td>
-                <td>
-                  <span className={st.bar}>
-                    <i style={{ width: `${t.bytes ? Math.max(2, (t.bytes / most) * 100) : 0}%` }} />
-                  </span>
-                </td>
-                <td className="mono small">{duration(t.retention_ms)}</td>
-                <td className="dim">{t.cleanup_policy ?? "–"}</td>
-                <td className="n">{short(t.rate)}</td>
-                <td className="n">{t.groups}</td>
+        {q.data && <Capped shown={all.length} total={q.data.total} what="topics" />}
+        {q.error && <ErrorNote error={q.error} retry={q.refetch} />}
+        {!q.data && !q.error && <Loading />}
+        {sorted.length > 0 && (
+          <div className="box scroll">
+          <table className="t">
+            <thead>
+              <tr>
+                {th("name", "topic")}
+                {th("messages", "messages", true)}
+                {th("rate", "per second", true)}
+                {th("bytes", "size")}
+                {th("partitions", "partitions")}
+                {th("retention_ms", "kept for")}
+                {th("groups", "read by")}
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {q.data && !sorted.length && <div className="empty">No topic matches.</div>}
+            </thead>
+            <tbody>
+              {shown.map((t, i) => (
+                <tr key={t.name} className={`click ${i === sel ? "sel" : ""}`} onClick={() => open(i)}>
+                  <td className="trunc">
+                    <div className="name">
+                      <Tile icon="topic" />
+                      <div>
+                        <Link to="/c/$cluster/topics/$topic" params={{ cluster: c.id, topic: t.name }} onClick={(e) => e.stopPropagation()}>
+                          {t.name}
+                        </Link>
+                        <small title={`cleanup.policy=${t.cleanup_policy}`}>{t.under_replicated ? <span className="warn">{plural(t.under_replicated, "partition")} under-replicated</span> : cleanup(t.cleanup_policy)}</small>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="n">
+                    <b>{int(t.messages)}</b>
+                  </td>
+                  <td className="n">{short(t.rate)}</td>
+                  <td className={st.size}>
+                    {bytes(t.bytes)}
+                    <span className="meter">
+                      <i style={{ width: `${t.bytes ? Math.max(2, (t.bytes / most) * 100) : 0}%` }} />
+                    </span>
+                  </td>
+                  <td>
+                    {t.partitions} <span className="dim">with {plural(t.replication, "copy", "copies")}</span>
+                  </td>
+                  <td>{t.cleanup_policy === "compact" ? "forever" : duration(t.retention_ms)}</td>
+                  <td>{t.groups ? <span className="pill ok">{plural(t.groups, "group")}</span> : <span className="dim">no one yet</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+{pager}
+          </div>
+        )}
+        {q.data && !sorted.length && (all.length === hidden ? <Empty pic="topic" title="No topics yet"><p>A topic keeps messages in the order they arrive. Create one, or start an app that sends messages.</p></Empty> : <div className="box empty">No topic matches.</div>)}
       </div>
       {create && <CreateTopic onClose={() => setCreate(false)} />}
     </>
@@ -126,6 +148,7 @@ function CreateTopic({ onClose }: { onClose: () => void }) {
   const c = useCluster();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const brokers = useOverview(c.id).data?.brokers;
   const [err, setErr] = useState<unknown>(null);
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -140,13 +163,14 @@ function CreateTopic({ onClose }: { onClose: () => void }) {
     try {
       await api(`/clusters/${enc(c.id)}/topics`, "POST", { name: f.name, partitions: Number(f.partitions), replication_factor: f.replication ? Number(f.replication) : -1, configs });
       await qc.invalidateQueries({ queryKey: [c.id] });
+      announce("Topic created", f.name);
       nav({ to: "/c/$cluster/topics/$topic", params: { cluster: c.id, topic: f.name } });
     } catch (x) {
       setErr(x);
     }
   };
   return (
-    <Modal title="New topic" onClose={onClose}>
+    <Modal title="New topic" onClose={onClose} sheet>
       <form className="form" onSubmit={submit}>
         <label>
           Name
@@ -155,36 +179,38 @@ function CreateTopic({ onClose }: { onClose: () => void }) {
         <div className="two">
           <label>
             Partitions
-            <input name="partitions" type="number" min={1} defaultValue={6} required />
+            <input name="partitions" type="number" min={1} defaultValue={6} required aria-describedby="hint-p" />
+            <span id="hint-p" className="dim small">As many consumers of one group can read at the same time. You can add more later, never fewer.</span>
           </label>
           <label>
-            Replication factor
-            <input name="replication" type="number" min={1} placeholder="cluster default" />
+            Copies (replication factor)
+            <input name="replication" type="number" min={1} max={brokers} placeholder="Cluster default" aria-describedby="hint-r" />
+            <span id="hint-r" className="dim small">{brokers === 1 ? "This cluster has one broker, so one copy." : "3 copies survive the loss of a broker without stopping writes."}</span>
           </label>
         </div>
         <div className="two">
           <label>
-            Retention
+            Keep messages for
             <select name="retention" defaultValue="">
-              <option value="">cluster default</option>
+              <option value="">Cluster default</option>
               <option value="3600000">1 hour</option>
               <option value="86400000">1 day</option>
               <option value="604800000">7 days</option>
               <option value="2592000000">30 days</option>
-              <option value="-1">forever</option>
+              <option value="-1">Forever</option>
             </select>
           </label>
           <label>
-            Cleanup
+            Clean-up
             <select name="cleanup" defaultValue="delete">
-              <option>delete</option>
-              <option>compact</option>
-              <option value="compact,delete">compact, delete</option>
+              <option value="delete">Delete old messages</option>
+              <option value="compact">Keep the newest per key</option>
+              <option value="compact,delete">Both</option>
             </select>
           </label>
         </div>
         <label>
-          Other configs, one key=value per line
+          Other settings, one key=value per line
           <textarea name="extra" placeholder="max.message.bytes=2097152" style={{ minHeight: 60 }} />
         </label>
         <ErrorNote error={err} />

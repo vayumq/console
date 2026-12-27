@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  # New holes are found in old versions too, so look every morning.
+  schedule:
+    - cron: "17 3 * * *"
   push:
     branches: [main]
     paths-ignore: ["**.md", "docs/**"]
@@ -50,3 +53,13 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm --prefix ui ci
       - run: npm --prefix ui run build
+
+  # Known holes, withdrawn versions and abandoned parts.
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories
+      - run: npm --prefix ui audit --audit-level=moderate

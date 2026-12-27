@@ -3,8 +3,8 @@
 
 //! Records in the Schema Registry wire format (magic byte 0, big-endian schema id, for Protobuf
 //! the message indexes, then the payload) decoded to JSON, as the VayuMQ broker's registry does
-//! (src/registry/wire.rs). Avro: plain values, bytes and fixed as ISO-8859-1 strings. JSON
-//! Schema: the payload as is. Protobuf: the proto3 JSON mapping.
+//! (src/registry/wire.rs). Avro: plain values, bytes and fixed as ISO-8859-1 strings, decimals as
+//! the number in quotes. JSON Schema: the payload as is. Protobuf: the proto3 JSON mapping.
 //!
 //! No console-specific dependencies: this file moves to a shared crate (vayumq-schema) as is.
 //! Fetching schemas is the caller's job: it hands over the schema text and its references.
@@ -12,14 +12,16 @@
 use std::collections::BTreeMap;
 
 use apache_avro::reader::datum::GenericDatumReader;
+use apache_avro::schema::{NamesRef, ResolvedSchema};
 use apache_avro::{Schema as Avro, types::Value as A};
-use prost_reflect::{DynamicMessage, FileDescriptor, SerializeOptions};
+use prost_reflect::{DynamicMessage, FileDescriptor, MessageDescriptor, SerializeOptions};
 use protox::Compiler;
 use protox::file::{File, FileResolver, GoogleFileResolver};
 use serde_json::{Map, Value, json};
 
 /// A registered schema: its type (AVRO, JSON or PROTOBUF, as in the registry's `schemaType`),
 /// its text, and the text of every schema it references, directly or not, by reference name.
+#[derive(Clone)]
 pub struct Source {
     pub kind: String,
     pub schema: String,
@@ -29,7 +31,8 @@ pub struct Source {
 /// A schema parsed once, to decode many records.
 pub enum Parsed {
     Avro(Avro),
-    Json,
+    /// Payloads are JSON already; the schema is only needed to check one (src/encode.rs).
+    Json(Source),
     Protobuf(FileDescriptor),
 }
 
@@ -56,7 +59,7 @@ impl Parsed {
                 };
                 Ok(Parsed::Avro(schema))
             }
-            "JSON" => Ok(Parsed::Json),
+            "JSON" => Ok(Parsed::Json(s.clone())),
             "PROTOBUF" => protobuf(s).map(Parsed::Protobuf),
             k => Err(format!("unknown schema type {k}")),
         }
@@ -73,24 +76,12 @@ impl Parsed {
                 if !payload.is_empty() {
                     return Err("trailing bytes after the Avro value".into());
                 }
-                Ok(from_avro(v))
+                let names = ResolvedSchema::try_from(schema).map_err(|e| e.to_string())?;
+                Ok(from_avro(v, schema, names.get_names()))
             }
-            Parsed::Json => serde_json::from_slice(payload).map_err(|e| e.to_string()),
+            Parsed::Json(_) => serde_json::from_slice(payload).map_err(|e| e.to_string()),
             Parsed::Protobuf(file) => {
-                let path = indexes(&mut payload)?;
-                let mut desc = None;
-                for (depth, i) in path.iter().enumerate() {
-                    let i = usize::try_from(*i).map_err(|_| "negative message index")?;
-                    let next = match &desc {
-                        None if depth == 0 => file.messages().nth(i),
-                        Some(d) => prost_reflect::MessageDescriptor::child_messages(d).nth(i),
-                        None => None,
-                    };
-                    desc = Some(
-                        next.ok_or_else(|| format!("message index {i} is not in the schema"))?,
-                    );
-                }
-                let desc = desc.ok_or("no message index")?;
+                let desc = message(file, &mut payload)?;
                 let msg = DynamicMessage::decode(desc, payload).map_err(|e| e.to_string())?;
                 let opts = SerializeOptions::new().skip_default_fields(false);
                 msg.serialize_with_options(serde_json::value::Serializer, &opts)
@@ -98,6 +89,20 @@ impl Parsed {
             }
         }
     }
+}
+
+/// Reads the message indexes off `payload` and finds the message they mean.
+pub fn message(file: &FileDescriptor, payload: &mut &[u8]) -> Result<MessageDescriptor, String> {
+    let mut desc: Option<MessageDescriptor> = None;
+    for i in indexes(payload)? {
+        let n = usize::try_from(i).map_err(|_| "negative message index")?;
+        let next = match &desc {
+            None => file.messages().nth(n),
+            Some(d) => d.child_messages().nth(n),
+        };
+        desc = Some(next.ok_or_else(|| format!("message index {i} is not in the schema"))?);
+    }
+    desc.ok_or_else(|| "no message index".into())
 }
 
 /// .proto source and its imports, compiled in memory (never read from disk).
@@ -154,9 +159,81 @@ fn bytes(b: &[u8]) -> Value {
     Value::String(b.iter().map(|&c| char::from(c)).collect())
 }
 
-fn from_avro(v: A) -> Value {
+/// JSON has no NaN or infinity: named as in Protobuf's JSON mapping, not turned into null.
+fn float(f: f64) -> Value {
+    if f.is_finite() {
+        json!(f)
+    } else if f.is_nan() {
+        json!("NaN")
+    } else {
+        json!(if f > 0.0 { "Infinity" } else { "-Infinity" })
+    }
+}
+
+/// An Avro decimal (big-endian two's complement, without the point) as the number it means.
+fn decimal(b: &[u8], scale: usize) -> Option<String> {
+    let neg = b.first().is_some_and(|x| *x >= 0x80);
+    let fill = if neg { 0xff } else { 0 };
+    let cut = b.len().saturating_sub(16);
+    if b[..cut].iter().any(|x| *x != fill) || (cut > 0 && (b[cut] >= 0x80) != neg) {
+        return None;
+    }
+    let mut full = [fill; 16];
+    full[16 - (b.len() - cut)..].copy_from_slice(&b[cut..]);
+    let digits = format!(
+        "{:0>width$}",
+        i128::from_be_bytes(full).unsigned_abs(),
+        width = scale + 1
+    );
+    let (whole, frac) = digits.split_at(digits.len() - scale);
+    let point = if scale > 0 { "." } else { "" };
+    Some(format!(
+        "{}{whole}{point}{frac}",
+        if neg { "-" } else { "" }
+    ))
+}
+
+/// `schema` and `names` say which union branch, and how many digits a decimal has.
+fn from_avro(v: A, schema: &Avro, names: &NamesRef<'_>) -> Value {
+    if let Avro::Ref { name } = schema {
+        return names
+            .get(name)
+            .map_or(Value::Null, |s| from_avro(v, s, names));
+    }
+    match (v, schema) {
+        (A::Union(i, b), Avro::Union(u)) => u
+            .variants()
+            .get(i as usize)
+            .map_or(Value::Null, |s| from_avro(*b, s, names)),
+        (A::Array(a), Avro::Array(s)) => a
+            .into_iter()
+            .map(|x| from_avro(x, &s.items, names))
+            .collect(),
+        (A::Map(m), Avro::Map(s)) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (k, from_avro(v, &s.types, names)))
+                .collect::<BTreeMap<_, _>>()
+                .into_iter()
+                .collect(),
+        ),
+        (A::Record(fs), Avro::Record(s)) => Value::Object(
+            fs.into_iter()
+                .zip(&s.fields)
+                .map(|((k, v), f)| (k, from_avro(v, &f.schema, names)))
+                .collect::<Map<_, _>>(),
+        ),
+        (A::Decimal(d), Avro::Decimal(s)) => {
+            Vec::<u8>::try_from(d).map_or(Value::Null, |b| match decimal(&b, s.scale) {
+                Some(n) => Value::String(n),
+                None => bytes(&b),
+            })
+        }
+        (v, _) => leaf(v),
+    }
+}
+
+fn leaf(v: A) -> Value {
     match v {
-        A::Null => Value::Null,
         A::Boolean(b) => json!(b),
         A::Int(n) | A::Date(n) | A::TimeMillis(n) => json!(n),
         A::Long(n)
@@ -167,28 +244,15 @@ fn from_avro(v: A) -> Value {
         | A::LocalTimestampMillis(n)
         | A::LocalTimestampMicros(n)
         | A::LocalTimestampNanos(n) => json!(n),
-        A::Float(f) => json!(f),
-        A::Double(f) => json!(f),
+        A::Float(f) => float(f64::from(f)),
+        A::Double(f) => float(f),
         A::Bytes(b) | A::Fixed(_, b) => bytes(&b),
         A::String(s) | A::Enum(_, s) => Value::String(s),
-        A::Union(_, b) => from_avro(*b),
-        A::Array(a) => Value::Array(a.into_iter().map(from_avro).collect()),
-        A::Map(m) => Value::Object(
-            m.into_iter()
-                .map(|(k, v)| (k, from_avro(v)))
-                .collect::<BTreeMap<_, _>>()
-                .into_iter()
-                .collect(),
-        ),
-        A::Record(fs) => Value::Object(
-            fs.into_iter()
-                .map(|(k, v)| (k, from_avro(v)))
-                .collect::<Map<_, _>>(),
-        ),
-        A::Decimal(d) => Vec::<u8>::try_from(d).map_or(Value::Null, |b| bytes(&b)),
         A::BigDecimal(d) => Value::String(d.to_string()),
         A::Duration(d) => bytes(&<[u8; 12]>::from(d)),
         A::Uuid(u) => Value::String(u.to_string()),
+        // Null, and nothing else: from_avro() took the nested values.
+        _ => Value::Null,
     }
 }
 

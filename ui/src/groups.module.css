@@ -1,7 +1,35 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Cubiconix Technologies Private Limited */
 
-.body { padding: 18px 20px 24px; }
-.filter { display: flex; gap: 8px; align-items: center; }
-.topic td { background: #fcfcfc; font-weight: 500; }
-.plan { max-height: 280px; overflow: auto; border: 1px solid var(--rule); border-radius: 4px; }
+/* one group: how it is, in words, then its numbers */
+.say { padding: 24px 24px 20px; }
+.say h2 { margin-top: 10px; font-size: 26px; font-weight: 600; letter-spacing: -.012em; line-height: 1.2; }
+.say p { margin-top: 6px; font-size: 15.5px; color: var(--ink-2); }
+.stats { border-top: 1px solid var(--rule-2); }
+.stats small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+.topic td { height: 60px; max-width: 0; background: var(--hover); }
+.topic :global(.name) > div { flex: 1; }
+.flag { margin-left: 10px; }
+.lag { width: 34%; }
+.lag > div { display: flex; align-items: center; gap: 12px; }
+.lag b { min-width: 52px; }
+.lag :global(.meter) { flex: 1; min-width: 60px; }
+.slow :global(.meter) i { background: var(--saffron); }
+.who { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+
+.members { list-style: none; padding: 0 24px 12px; }
+.members li { display: flex; gap: 13px; padding: 13px 0; }
+.members li + li { border-top: 1px solid var(--rule-2); }
+.members li > div { flex: 1; min-width: 0; }
+.members b, .members small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.members small { font-size: 13.5px; color: var(--ink-3); }
+.members dl { margin-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.members dl > div { display: flex; justify-content: space-between; gap: 14px; }
+.members dt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.members dd { font-weight: 550; text-align: right; }
+
+.plan { max-height: 280px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-s); }
+
+@media (max-width: 1300px) { .cols { grid-template-columns: minmax(0, 1fr); } }

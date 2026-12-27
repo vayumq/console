@@ -6,8 +6,12 @@
 //! copy of the broker's console admin code that moves into vayumq-client phase 2 (then only the
 //! `use crate::kafka::...` paths change).
 
+pub mod access;
 mod cluster;
+mod groups;
+pub mod moves;
 pub mod ops;
+pub mod plan;
 
 pub use cluster::{Cluster, Meta};
 pub use vayumq_client::scram::Mechanism;

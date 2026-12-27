@@ -18,16 +18,20 @@ clap = { version = "4", features = ["derive", "env"] }
 hyper = "1"
 hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 include_dir = "0.7"
+# Checks JSON against a registered JSON Schema before producing. No network: $refs come from the registry.
+jsonschema = { version = "0.67", default-features = false }
 prost-reflect = { version = "0.16", features = ["serde"] }
 protox = "0.10"
 # Kafka client and wire protocol (re-exported as vayumq_client::kafka_protocol). Local path
 # until published; see CONTRIBUTING.md.
-vayumq-client = { git = "https://github.com/vayumq/vayumq", tag = "v0.6.0" }
+vayumq-client = { git = "https://github.com/vayumq/vayumq", tag = "v0.8.1" }
 regex-automata = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Names the wrong field when JSON does not fit a Protobuf message (axum already brings it in).
+serde_path_to_error = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 tokio-stream = { version = "0.1", default-features = false }

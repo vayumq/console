@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
 use crate::web::{ApiError, App, Ctx, bad, basic};
-use crate::{api_groups, api_schedule, api_schemas, api_security, scan};
+use crate::{api_connect, api_groups, api_moves, api_schedule, api_schemas, api_security, scan};
 
 type Res = Result<Json<Value>, ApiError>;
 type St = State<Arc<App>>;
@@ -37,6 +37,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/clusters/{c}/live", get(live))
         .route("/clusters/{c}/brokers", get(brokers))
         .route("/clusters/{c}/brokers/{id}", get(broker))
+        .route("/clusters/{c}/brokers/{id}/maintenance", post(maintenance))
         .route("/clusters/{c}/topics", get(topics).post(create_topic))
         .route("/clusters/{c}/topics/{t}", get(topic).delete(delete_topic))
         .route(
@@ -54,6 +55,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/clusters/{c}/topics/{t}/messages", get(messages))
         .route("/clusters/{c}/topics/{t}/tail", get(tail))
         .route("/clusters/{c}/topics/{t}/produce", post(produce))
+        .route("/clusters/{c}/schemas/{id}/messages", get(schema_messages))
         .route("/clusters/{c}/groups", get(groups))
         .route(
             "/clusters/{c}/groups/{g}",
@@ -70,9 +72,9 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route(
             "/clusters/{c}/acls",
-            get(api_security::acls).post(api_security::create_acl),
+            get(api_security::acls).post(api_security::create_acls),
         )
-        .route("/clusters/{c}/acls/delete", post(api_security::delete_acl))
+        .route("/clusters/{c}/acls/delete", post(api_security::delete_acls))
         .route(
             "/clusters/{c}/users",
             get(api_security::users).post(api_security::upsert_user),
@@ -81,8 +83,26 @@ pub fn routes() -> Router<Arc<App>> {
             "/clusters/{c}/users/{u}",
             axum::routing::delete(api_security::delete_user),
         )
-        .route("/clusters/{c}/quotas", get(api_security::quotas))
+        .route("/clusters/{c}/schemas", get(api_schemas::subjects))
+        .route(
+            "/clusters/{c}/quotas",
+            get(api_security::quotas).post(api_security::alter_quota),
+        )
+        .route(
+            "/clusters/{c}/quotas/options",
+            get(api_security::quota_options),
+        )
         .route("/clusters/{c}/schedule", get(api_schedule::schedule))
+        .route("/clusters/{c}/moves", get(api_moves::moves))
+        .route("/clusters/{c}/moves/plan", post(api_moves::make_plan))
+        .route("/clusters/{c}/moves/apply", post(api_moves::apply))
+        .route("/clusters/{c}/moves/cancel", post(api_moves::cancel))
+        .route("/clusters/{c}/moves/limit", get(api_moves::limit))
+        .route(
+            "/clusters/{c}/moves/limit/remove",
+            post(api_moves::remove_limit),
+        )
+        .merge(api_connect::routes())
 }
 
 fn ok(v: Value) -> Res {
@@ -98,12 +118,20 @@ async fn session(State(app): St, headers: HeaderMap) -> Res {
         .iter()
         .map(|t| {
             let c = &t.cfg;
-            let user = if c.login() { app.login_of(&headers, &c.id).map(|l| l.user.clone()) } else { c.username.clone() };
+            let login = if c.login() { app.login_of(&headers, &c.id) } else { None };
+            let user = if c.login() { login.as_ref().map(|l| l.name().to_string()) } else { c.username.clone() };
+            let person = login.as_ref().and_then(|l| l.person.as_ref());
+            // What the buttons show. `Ctx::write` decides.
+            let may = |action| c.writes && person.is_none_or(|p| p.may(action).is_ok());
             json!({"id": c.id, "name": c.name, "bootstrap": c.bootstrap, "login": c.login(), "user": user,
-                   "sasl": c.sasl, "tls": c.tls, "writes": c.writes, "registry": c.registry.is_some(), "admin": !c.admin.is_empty()})
+                   "role": person.map(|p| p.role()), "sasl": c.sasl, "tls": c.tls,
+                   "only": person.map_or(vec![], |p| p.only()), "writes": may("topic.create"), "manages": may("acl.create"),
+                   "registry": c.registry.is_some(), "connect": !c.connect.is_empty(), "admin": !c.admin.is_empty()})
         })
         .collect();
-    ok(json!({"version": env!("CARGO_PKG_VERSION"), "clusters": clusters}))
+    ok(
+        json!({"version": env!("CARGO_PKG_VERSION"), "enterprise": app.enterprise, "clusters": clusters}),
+    )
 }
 
 async fn login(
@@ -372,6 +400,21 @@ async fn delete_topic(
     ok(cx.kafka.delete_topic(&t).await?)
 }
 
+/// `{on}`: take a broker out of work for a restart, or give it work again.
+async fn maintenance(
+    State(app): St,
+    headers: HeaderMap,
+    Path((c, id)): Path<(String, i32)>,
+    Json(v): Json<Value>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    let Some(on) = v["on"].as_bool() else {
+        return Err(bad("send {\"on\": true or false}"));
+    };
+    cx.write("broker.maintenance", &format!("broker {id}"))?;
+    ok(cx.kafka.set_maintenance(id, on).await?)
+}
+
 async fn alter_topic_configs(
     State(app): St,
     headers: HeaderMap,
@@ -380,6 +423,7 @@ async fn alter_topic_configs(
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
     cx.write("topic.configs", &t)?;
+    crate::kafka::ops::alter_configs_request(2, &t, &v).map_err(|e| bad(format!("{e:#}")))?;
     ok(cx.kafka.alter_configs(2, &t, &v).await?)
 }
 
@@ -416,7 +460,7 @@ async fn reassign(
     Json(v): Json<Value>,
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    cx.write("topic.reassign", &t)?;
+    cx.write("cluster.reassign", &t)?;
     ok(cx.kafka.reassign(&t, &v).await?)
 }
 
@@ -465,7 +509,7 @@ async fn messages(
     Query(q): Q,
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    let mut v = scan::messages(&cx.kafka, &t, &q, &app.masker)
+    let mut v = scan::messages(&cx.kafka, &t, &q, &app.masker(&cx))
         .await
         .map_err(|e| bad(format!("{e:#}")))?;
     if let Some(recs) = v["records"].as_array_mut() {
@@ -482,7 +526,7 @@ async fn tail(
 ) -> Result<Response, ApiError> {
     let cx = app.ctx(&headers, &c)?;
     let (tx, rx) = mpsc::channel::<Bytes>(8);
-    let mask = app.masker.clone();
+    let mask = app.masker(&cx);
     let (a, c2, t2) = (app.clone(), cx.clone(), t.clone());
     let post = move |mut batch: Vec<Value>| -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Value>> + Send>> {
         let (a, c2, t2) = (a.clone(), c2.clone(), t2.clone());
@@ -512,9 +556,34 @@ async fn produce(
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
     cx.write("topic.produce", &t)?;
-    ok(scan::produce(&cx.kafka, &t, &v)
+    let mut encoded = [None, None];
+    for (i, part) in ["key", "value"].into_iter().enumerate() {
+        let how = &v[format!("{part}_schema")];
+        if how.is_null() {
+            continue;
+        }
+        let text = v[part].as_str().unwrap_or_default();
+        let b = crate::registry::encode(&app, &cx, how, text)
+            .await
+            .map_err(|e| bad(format!("Not sent, the {part} could not be encoded. {e}")))?;
+        encoded[i] = Some(b);
+    }
+    ok(scan::produce(&cx.kafka, &t, &v, encoded)
         .await
         .map_err(|e| bad(format!("{e:#}")))?)
+}
+
+/// The Protobuf messages of a registered schema: `{"messages": ["shop.Order", ...]}`.
+async fn schema_messages(
+    State(app): St,
+    headers: HeaderMap,
+    Path((c, id)): Path<(String, i64)>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    let m = crate::registry::message_names(&app, &cx, id)
+        .await
+        .map_err(bad)?;
+    ok(json!({"messages": m}))
 }
 
 // ---------------------------------------------------------------------------

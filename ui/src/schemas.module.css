@@ -1,24 +1,30 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Cubiconix Technologies Private Limited */
 
-.body { padding: 18px 20px 24px; }
-.filter { display: flex; gap: 8px; align-items: center; }
-.split { flex: 1; display: grid; grid-template-columns: 132px minmax(0, 1fr); min-height: 0; }
-.versions { border-right: 1px solid var(--rule); padding: 14px 0; overflow: auto; }
-.versions button { display: block; width: 100%; text-align: left; padding: 4px 12px; border: 0; background: none; font: 12.5px var(--mono); cursor: pointer; color: var(--ink-2); }
-.versions button:hover { color: var(--ink); }
-.versions .on { color: var(--ink); background: var(--saffron-wash); box-shadow: inset 2px 0 0 var(--saffron-deep); }
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.tabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--rule); align-items: center; flex: none; }
-.tabs > button { padding: 9px 10px 8px; color: var(--ink-2); border: 0; background: none; cursor: pointer; font-size: 12.5px; border-bottom: 2px solid transparent; }
-.tabs > button:hover { color: var(--ink); }
-.tabs .tabOn { color: var(--ink); border-bottom-color: var(--saffron-deep); font-weight: 500; }
-.vmeta { margin-left: auto; font: 11.5px var(--mono); color: var(--ink-3); }
-.vmeta button { font: 11.5px var(--mono); }
-.pane { padding: 14px 20px 24px; overflow: auto; flex: 1; }
-.pre { font: 12px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
-.cmp { display: flex; gap: 8px; }
-.del { background: #fff5f5; color: var(--bad); }
-.add { background: var(--saffron-wash); color: var(--saffron-text); }
-.sign { display: inline-block; width: 18px; color: var(--ink-3); user-select: none; }
-.refs { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+/* the registry's two settings, each with what it means */
+.rules { grid-template-columns: 1fr 1fr; }
+.rules b { font-size: 22px; }
+.rules b::first-letter { text-transform: uppercase; }
+
+/* one subject: its versions, and beside them the picked one */
+.cap { display: block; }
+.cap::first-letter { text-transform: uppercase; }
+.split { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; align-items: start; }
+.versions { position: sticky; top: 18px; }
+.versions [role="listbox"] { display: grid; gap: 2px; padding: 0 12px 12px; max-height: calc(100vh - 130px); overflow: auto; }
+.versions button { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-s); background: none; font-weight: 540; cursor: pointer; }
+.versions button:hover { background: var(--hover); }
+.versions [aria-selected="true"], .versions [aria-selected="true"]:hover { background: var(--saffron-wash); }
+.main { display: grid; gap: 18px; min-width: 0; }
+.id { margin-left: 12px; font-size: 14px; font-weight: 430; letter-spacing: 0; color: var(--ink-3); }
+.code { margin: 0 14px 14px; }
+
+/* a diff: sign, edge and tint. The pane is dark in both themes, so the tints are mixed into its colour. */
+.sum { padding: 0 24px 12px; color: var(--ink-3); }
+:global([data-theme="dark"]) .code { --tint: 20%; }
+.del, .add, .same { display: block; margin: 0 -18px; padding: 0 18px 0 15px; border-left: 3px solid transparent; text-decoration: none; }
+.del { background: color-mix(in srgb, var(--bad) var(--tint, 12%), var(--code)); border-color: var(--bad); }
+.add { background: color-mix(in srgb, var(--ok) var(--tint, 14%), var(--code)); border-color: var(--ok); }
+.same { color: var(--code-dim); }
+.sign { display: inline-block; width: 20px; font-weight: 600; user-select: none; }
+.code summary { margin: 4px 0; padding: 4px 0; font: 510 13px var(--sans); color: var(--code-key); }

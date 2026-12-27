@@ -39,3 +39,8 @@ ingress:
 resources:
   requests: { cpu: 50m, memory: 64Mi }
   limits: { memory: 256Mi }
+
+# A disk for what a build of the console keeps. The open console keeps nothing and needs none.
+storage:
+  size: ""           # 5Gi, mounted at /data
+  className: ""

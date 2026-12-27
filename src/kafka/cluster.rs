@@ -11,7 +11,7 @@
 //! Throughput has no broker counters here: it is the change of each partition's end offset
 //! (messages in) and of the groups' committed offsets (messages consumed) between samples.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,10 +35,21 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(3);
 const HISTORY: usize = 200;
 /// Groups whose committed offsets the sampler follows (busiest clusters: the first ones).
 const SAMPLE_GROUPS: usize = 50;
+/// A connection quiet for longer than this is not used again.
+const MAX_IDLE: Duration = Duration::from_secs(60);
 const MAX_LISTED: usize = 1000;
-const BOOTSTRAP: i32 = i32::MIN;
+pub(super) const BOOTSTRAP: i32 = i32::MIN;
 /// VayuMQ broker config naming the broker in maintenance (cluster/meta.rs).
-const MAINTENANCE: &str = "vayu.maintenance";
+pub(super) const MAINTENANCE: &str = "vayu.maintenance";
+
+fn quorum_request() -> DescribeQuorumRequest {
+    use describe_quorum_request::{PartitionData, TopicData};
+    DescribeQuorumRequest::default().with_topics(vec![
+        TopicData::default()
+            .with_topic_name(client::topic_name("__cluster_metadata"))
+            .with_partitions(vec![PartitionData::default().with_partition_index(0)]),
+    ])
+}
 
 pub struct BrokerMeta {
     pub id: i32,
@@ -73,9 +84,15 @@ impl Meta {
     pub fn topic(&self, name: &str) -> Option<&TopicMeta> {
         self.topics.iter().find(|t| t.name == name)
     }
+
+    fn part(&self, topic: &str, p: i32) -> Option<&PartMeta> {
+        self.topic(topic)?.parts.iter().find(|x| x.p == p)
+    }
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<Conn>>>;
+/// A connection and when it last answered.
+type Kept = Option<(Conn, Instant)>;
+type Slot = Arc<tokio::sync::Mutex<Kept>>;
 
 /// A value and when it was read.
 type Cached<T> = Mutex<Option<(Instant, Arc<T>)>>;
@@ -97,6 +114,27 @@ pub struct Cluster {
     tx: watch::Sender<Arc<str>>,
     history: Mutex<VecDeque<Value>>,
     running: AtomicBool,
+    /// This console set a replication speed limit and removes it when the moves end (moves.rs).
+    pub(super) limiting: AtomicBool,
+}
+
+/// COORDINATOR_NOT_AVAILABLE and NOT_COORDINATOR: another broker looks after the group now.
+fn moved(code: i16) -> bool {
+    matches!(code, 15 | 16)
+}
+
+/// Messages after `committed`. None: the partition gives no answer. Of a deleted topic, nothing is left to read.
+fn lag(
+    m: &Meta,
+    ends: &HashMap<(String, i32), i64>,
+    t: &str,
+    p: i32,
+    committed: i64,
+) -> Option<i64> {
+    match ends.get(&(t.to_string(), p)) {
+        Some(e) => Some((e - committed).max(0)),
+        None => m.part(t, p).is_none().then_some(0),
+    }
 }
 
 impl Cluster {
@@ -115,6 +153,7 @@ impl Cluster {
             tx,
             history: Mutex::default(),
             running: AtomicBool::new(false),
+            limiting: AtomicBool::new(false),
         })
     }
 
@@ -165,39 +204,53 @@ impl Cluster {
     }
 
     /// The connection to `node` (BOOTSTRAP = any broker), held for one request at a time.
-    async fn conn(&self, node: i32) -> Result<tokio::sync::OwnedMutexGuard<Option<Conn>>> {
+    async fn conn(&self, node: i32) -> Result<tokio::sync::OwnedMutexGuard<Kept>> {
         let mut g = self.slot(node).lock_owned().await;
-        if g.is_none() {
-            *g = Some(self.connect(node).await?);
+        // Brokers and firewalls drop a quiet connection without a word, and the next request on it
+        // would fail. A new one costs milliseconds.
+        if g.as_ref().is_none_or(|(_, at)| at.elapsed() > MAX_IDLE) {
+            *g = None;
+            *g = Some((self.connect(node).await?, Instant::now()));
         }
         Ok(g)
     }
 
-    /// A failed or timed-out call drops the connection, so the next one reconnects.
+    /// Only a connection whose answer was read to the end goes back for the next call. The caller
+    /// takes it out first, so a failed call, a timeout, or a browser that left half-way (which
+    /// drops the whole future) loses it, and the next call reconnects instead of reading an
+    /// answer meant for somebody else.
     fn finish<T>(
-        g: &mut Option<Conn>,
+        g: &mut Kept,
+        conn: Conn,
         r: Result<Result<T>, tokio::time::error::Elapsed>,
     ) -> Result<T> {
         match r {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => {
-                *g = None;
-                Err(e)
+            Ok(Ok(v)) => {
+                *g = Some((conn, Instant::now()));
+                Ok(v)
             }
-            Err(_) => {
-                *g = None;
-                bail!(
-                    "the broker did not answer within {} s",
-                    CALL_TIMEOUT.as_secs()
-                )
-            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => bail!(
+                "the broker did not answer within {} s",
+                CALL_TIMEOUT.as_secs()
+            ),
         }
     }
 
-    async fn call<R: Request + Send>(&self, node: i32, req: R) -> Result<R::Response> {
+    pub(super) async fn call<R: Request + Send>(&self, node: i32, req: R) -> Result<R::Response> {
         let mut g = self.conn(node).await?;
-        let r = tokio::time::timeout(CALL_TIMEOUT, g.as_mut().unwrap().call(req)).await;
-        Self::finish(&mut g, r)
+        let (mut c, _) = g.take().unwrap();
+        let r = tokio::time::timeout(CALL_TIMEOUT, c.call(req)).await;
+        Self::finish(&mut g, c, r)
+    }
+
+    /// The broker for changes to the cluster. Kafka and VayuMQ forward them from any broker, but
+    /// Redpanda refuses them everywhere except on the controller.
+    pub(super) async fn controller(&self) -> i32 {
+        match self.meta().await {
+            Ok(m) if m.brokers.iter().any(|b| b.id == m.controller) => m.controller,
+            _ => BOOTSTRAP,
+        }
     }
 
     /// Build the request for the version the broker speaks (None = it doesn't offer the API).
@@ -207,14 +260,15 @@ impl Cluster {
         mk: impl FnOnce(i16) -> R,
     ) -> Result<R::Response> {
         let mut g = self.conn(node).await?;
-        let v = g.as_ref().unwrap().version::<R>().ok_or_else(|| {
+        let v = g.as_ref().unwrap().0.version::<R>().ok_or_else(|| {
             anyhow!(
                 "this cluster does not support {:?}",
                 ApiKey::try_from(R::KEY).ok()
             )
         })?;
-        let r = tokio::time::timeout(CALL_TIMEOUT, g.as_mut().unwrap().call(mk(v))).await;
-        Self::finish(&mut g, r)
+        let (mut c, _) = g.take().unwrap();
+        let r = tokio::time::timeout(CALL_TIMEOUT, c.call(mk(v))).await;
+        Self::finish(&mut g, c, r)
     }
 
     /// Names of the Kafka APIs the bootstrap broker offers that the console speaks.
@@ -241,7 +295,7 @@ impl Cluster {
         self.meta_fresh().await
     }
 
-    async fn meta_fresh(&self) -> Result<Arc<Meta>> {
+    pub(super) async fn meta_fresh(&self) -> Result<Arc<Meta>> {
         let r = self
             .call(
                 BOOTSTRAP,
@@ -303,14 +357,39 @@ impl Cluster {
         Ok(m)
     }
 
-    fn kind(&self, m: &Meta) -> &'static str {
+    pub(super) fn kind(&self, m: &Meta) -> &'static str {
         ops::detect_kind(m.cluster_id.as_deref())
     }
 
     /// Offsets of many partitions at once, one ListOffsets per leader. ts: -2 earliest, -1 latest.
     /// ListOffsets(`ts`: -2 earliest, -1 latest, else a timestamp) from each partition's leader;
-    /// partitions without a leader or with an error are missing from the result.
+    /// partitions without a leader or with an error are missing from the result, which is not the
+    /// same as 0: say that they are not known. A leader can change at any moment, so those that
+    /// gave no answer are asked once more, wherever they are by then.
     pub async fn offsets(
+        &self,
+        m: &Meta,
+        tps: &[(String, i32)],
+        ts: i64,
+    ) -> HashMap<(String, i32), i64> {
+        let mut out = self.offsets_once(m, tps, ts).await;
+        let led = |(t, p): &&(String, i32)| m.part(t, *p).is_some_and(|x| x.leader >= 0);
+        let silent: Vec<_> = tps
+            .iter()
+            .filter(led)
+            .filter(|k| !out.contains_key(*k))
+            .cloned()
+            .collect();
+        if !silent.is_empty() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Ok(m) = self.meta_fresh().await {
+                out.extend(self.offsets_once(&m, &silent, ts).await);
+            }
+        }
+        out
+    }
+
+    async fn offsets_once(
         &self,
         m: &Meta,
         tps: &[(String, i32)],
@@ -319,10 +398,7 @@ impl Cluster {
         use list_offsets_request::{ListOffsetsPartition, ListOffsetsTopic};
         let mut by: HashMap<i32, BTreeMap<&str, Vec<i32>>> = HashMap::new();
         for (t, p) in tps {
-            let leader = m
-                .topic(t)
-                .and_then(|tm| tm.parts.iter().find(|x| x.p == *p))
-                .map_or(-1, |x| x.leader);
+            let leader = m.part(t, *p).map_or(-1, |x| x.leader);
             if leader >= 0 {
                 by.entry(leader)
                     .or_default()
@@ -372,6 +448,15 @@ impl Cluster {
             .flat_map(|t| t.parts.iter().map(move |p| (t.name.clone(), p.p)))
             .take(limit)
             .collect()
+    }
+
+    /// First and next offset of every partition that answers.
+    pub async fn spans(&self) -> Result<HashMap<(String, i32), (i64, i64)>> {
+        let m = self.meta().await?;
+        let tps = Self::all_tps(&m, usize::MAX);
+        let (starts, ends) = tokio::join!(self.offsets(&m, &tps, -2), self.offsets(&m, &tps, -1));
+        let span = |(k, end)| starts.get(&k).map(|start| (k.clone(), (*start, end)));
+        Ok(ends.into_iter().filter_map(span).collect())
     }
 
     /// Bytes per partition from DescribeLogDirs (leader replica), if the cluster offers it.
@@ -481,10 +566,11 @@ impl Cluster {
             .take(MAX_LISTED)
             .map(|t| {
                 let k = |p: i32| (t.name.clone(), p);
-                let msgs: i64 = t.parts.iter().map(|p| ends.get(&k(p.p)).unwrap_or(&0) - starts.get(&k(p.p)).unwrap_or(&0)).sum();
+                // None as soon as one partition gives no answer: a part of them would look like all.
+                let msgs: Option<i64> = t.parts.iter().map(|p| Some(ends.get(&k(p.p))? - starts.get(&k(p.p))?)).sum();
                 let c = cfgs.get(&t.name);
                 let get = |n: &str| c.and_then(|c| c.get(n)).cloned();
-                json!({"name": t.name, "partitions": t.parts.len(), "messages": msgs.max(0),
+                json!({"name": t.name, "partitions": t.parts.len(), "messages": msgs.map(|n| n.max(0)),
                        "bytes": sizes.as_ref().map(|s| t.parts.iter().map(|p| s.get(&k(p.p)).copied().unwrap_or(0)).sum::<i64>()),
                        "retention_ms": get("retention.ms"), "retention_bytes": get("retention.bytes"), "cleanup_policy": get("cleanup.policy"),
                        "internal": t.internal || t.name.starts_with("__") || t.name.starts_with('_'),
@@ -496,7 +582,7 @@ impl Cluster {
     }
 
     /// A few configs of many resources in one DescribeConfigs.
-    async fn configs_of(
+    pub(super) async fn configs_of(
         &self,
         resource_type: i8,
         names: &[&str],
@@ -554,6 +640,7 @@ impl Cluster {
             .call_v(node, |v| {
                 DescribeConfigsRequest::default()
                     .with_include_documentation(v >= 3)
+                    .with_include_synonyms(v >= 1)
                     .with_resources(vec![
                         describe_configs_request::DescribeConfigsResource::default()
                             .with_resource_type(resource_type)
@@ -600,24 +687,30 @@ impl Cluster {
                 .find(|c| c["name"] == n)
                 .and_then(|c| c["value"].as_str().map(str::to_string))
         };
+        // Older messages of this topic may only be in object storage; -4 is where the brokers' own copy starts.
+        let local = if cfg("remote.storage.enable").as_deref() == Some("true") {
+            self.offsets(&m, &tps, -4).await
+        } else {
+            HashMap::new()
+        };
         let parts: Vec<Value> = t
             .parts
             .iter()
             .take(MAX_LISTED)
             .map(|p| {
                 let k = (name.to_string(), p.p);
-                json!({"partition": p.p, "start": starts.get(&k).copied().unwrap_or(0), "end": ends.get(&k).copied().unwrap_or(0),
+                json!({"partition": p.p, "start": starts.get(&k), "end": ends.get(&k), "local": local.get(&k),
                        "bytes": sizes.as_ref().and_then(|s| s.get(&k).copied()), "segments": null, "rates": null,
                        "segment_bases": [], "cleaned_to": null,
                        "leader": p.leader, "replicas": p.replicas, "isr": p.isr, "offline": p.offline})
             })
             .collect();
-        let msgs: i64 = parts
+        let msgs: Option<i64> = parts
             .iter()
-            .map(|p| p["end"].as_i64().unwrap_or(0) - p["start"].as_i64().unwrap_or(0))
+            .map(|p| Some(p["end"].as_i64()? - p["start"].as_i64()?))
             .sum();
         Ok(Some(json!({
-            "name": name, "id": t.id, "partitions": t.parts.len(), "messages": msgs.max(0),
+            "name": name, "id": t.id, "partitions": t.parts.len(), "messages": msgs.map(|n| n.max(0)),
             "bytes": sizes.as_ref().map(|_| parts.iter().map(|p| p["bytes"].as_i64().unwrap_or(0)).sum::<i64>()),
             "retention_ms": cfg("retention.ms"), "retention_bytes": cfg("retention.bytes"), "cleanup_policy": cfg("cleanup.policy"),
             "internal": t.internal || name.starts_with("__"), "replication": t.parts.first().map_or(0, |p| p.replicas.len()),
@@ -626,7 +719,7 @@ impl Cluster {
     }
 
     /// Fetch one partition from its leader, starting at `at`.
-    pub async fn read(&self, m: &Meta, topic: &str, p: i32, at: i64) -> Result<Vec<Record>> {
+    pub async fn read(&self, m: &Meta, topic: &str, p: i32, mut at: i64) -> Result<Vec<Record>> {
         let leader = m
             .topic(topic)
             .and_then(|t| t.parts.iter().find(|x| x.p == p))
@@ -634,15 +727,18 @@ impl Cluster {
             .filter(|l| *l >= 0)
             .context("partition has no leader")?;
         let mut g = self.conn(leader).await?;
-        let r = tokio::time::timeout(
-            CALL_TIMEOUT,
-            g.as_mut().unwrap().fetch(topic, &[(p, at)], 0),
-        )
-        .await;
-        Ok(Self::finish(&mut g, r)?
-            .pop()
-            .map(|x| x.records)
-            .unwrap_or_default())
+        loop {
+            let (mut c, _) = g.take().unwrap();
+            let r = tokio::time::timeout(CALL_TIMEOUT, c.fetch(topic, &[(p, at)], 0)).await;
+            let Some(x) = Self::finish(&mut g, c, r)?.pop() else {
+                return Ok(vec![]);
+            };
+            match x.next {
+                // Only transaction markers or compacted-away batches here: not the end yet.
+                Some(n) if x.records.is_empty() && n > at => at = n,
+                _ => return Ok(x.records),
+            }
+        }
     }
 
     /// Produce one batch to a partition's leader; returns the base offset.
@@ -659,12 +755,9 @@ impl Cluster {
             .filter(|l| *l >= 0)
             .context("partition has no leader")?;
         let mut g = self.conn(leader).await?;
-        let r = tokio::time::timeout(
-            CALL_TIMEOUT,
-            g.as_mut().unwrap().produce(topic, p, batch, -1),
-        )
-        .await;
-        Self::finish(&mut g, r)
+        let (mut c, _) = g.take().unwrap();
+        let r = tokio::time::timeout(CALL_TIMEOUT, c.produce(topic, p, batch, -1)).await;
+        Self::finish(&mut g, c, r)
     }
 
     /// Partition count of a topic.
@@ -708,7 +801,7 @@ impl Cluster {
                     .with_replication_factor(rf)
                     .with_configs(configs),
             ]);
-        let r = self.call(BOOTSTRAP, req).await?;
+        let r = self.call(self.controller().await, req).await?;
         let x = r.topics.first().context("empty CreateTopics response")?;
         if x.error_code != 0 {
             bail!(
@@ -725,10 +818,10 @@ impl Cluster {
 
     pub async fn delete_topic(&self, name: &str) -> Result<Value> {
         {
-            let mut g = self.conn(BOOTSTRAP).await?;
-            let r =
-                tokio::time::timeout(CALL_TIMEOUT, g.as_mut().unwrap().delete_topic(name)).await;
-            Self::finish(&mut g, r)?;
+            let mut g = self.conn(self.controller().await).await?;
+            let (mut c, _) = g.take().unwrap();
+            let r = tokio::time::timeout(CALL_TIMEOUT, c.delete_topic(name)).await;
+            Self::finish(&mut g, c, r)?;
         } // release the connection before meta_fresh() needs it again (it would wait on itself)
         self.meta_fresh().await.ok();
         Ok(json!({"deleted": name}))
@@ -746,8 +839,11 @@ impl Cluster {
 
     pub async fn add_partitions(&self, topic: &str, count: i64) -> Result<Value> {
         let r = ops::create_partitions_result(
-            self.call(BOOTSTRAP, ops::create_partitions_request(topic, count)?)
-                .await?,
+            self.call(
+                self.controller().await,
+                ops::create_partitions_request(topic, count)?,
+            )
+            .await?,
         );
         self.meta_fresh().await.ok();
         r
@@ -784,50 +880,27 @@ impl Cluster {
         Ok(node)
     }
 
-    async fn group_call<R: Request + Clone + Send>(
+    pub(super) async fn group_call<R: Request + Clone + Send>(
         &self,
         group: &str,
         req: R,
+        code: fn(&R::Response) -> i16,
     ) -> Result<R::Response> {
         let node = self.coordinator(group).await?;
         match self.call(node, req.clone()).await {
-            Ok(r) => Ok(r),
-            Err(_) => {
-                // The coordinator moved (or the connection broke): look it up again once.
+            Ok(r) if !moved(code(&r)) => Ok(r),
+            // The coordinator moved (or the connection broke): look it up again once.
+            _ => {
                 self.coords.lock().unwrap().remove(group);
                 let node = self.coordinator(group).await?;
-                self.call(node, req).await
+                let r = self.call(node, req).await?;
+                if moved(code(&r)) {
+                    // Still moving. The next request must not trust this answer.
+                    self.coords.lock().unwrap().remove(group);
+                }
+                Ok(r)
             }
         }
-    }
-
-    async fn list_groups(&self, m: &Meta) -> Vec<String> {
-        let mut out: Vec<String> = vec![];
-        for b in &m.brokers {
-            if let Ok(r) = self.call(b.id, ListGroupsRequest::default()).await {
-                out.extend(r.groups.into_iter().map(|g| g.group_id.0.to_string()));
-            }
-        }
-        out.sort();
-        out.dedup();
-        out
-    }
-
-    async fn describe_group(&self, g: &str) -> Result<describe_groups_response::DescribedGroup> {
-        let r = self
-            .group_call(
-                g,
-                DescribeGroupsRequest::default()
-                    .with_groups(vec![GroupId(StrBytes::from_string(g.to_string()))]),
-            )
-            .await?;
-        let d = r
-            .groups
-            .into_iter()
-            .next()
-            .context("empty DescribeGroups response")?;
-        client::check(d.error_code, &format!("describe group {g}"))?;
-        Ok(d)
     }
 
     async fn committed(&self, g: &str) -> Result<Vec<(String, i32, i64)>> {
@@ -837,6 +910,7 @@ impl Cluster {
                 OffsetFetchRequest::default()
                     .with_group_id(GroupId(StrBytes::from_string(g.to_string())))
                     .with_topics(None),
+                |r| r.error_code,
             )
             .await?;
         client::check(r.error_code, &format!("fetch offsets of group {g}"))?;
@@ -855,44 +929,54 @@ impl Cluster {
         Ok(v)
     }
 
+    /// Where a group of any kind is, for each partition it has read.
+    async fn position(&self, g: &str, kind: &str) -> Result<Vec<(String, i32, i64)>> {
+        if kind == "share" {
+            self.share_starts(g).await
+        } else {
+            self.committed(g).await
+        }
+    }
+
     pub async fn groups(&self) -> Result<Value> {
         let m = self.meta().await?;
         let ids = self.list_groups(&m).await;
         let mut rows = vec![];
         let mut all = vec![];
-        for g in ids.iter().take(MAX_LISTED) {
-            let Ok(d) = self.describe_group(g).await else {
+        let mut unread = vec![];
+        for (g, kind) in ids.iter().take(MAX_LISTED) {
+            let Ok(d) = self.describe_group(g, Some(kind)).await else {
+                unread.push(g);
                 continue;
             };
-            let committed = self.committed(g).await.unwrap_or_default();
+            let committed = self.position(g, &d.kind).await.unwrap_or_default();
             all.extend(committed.iter().map(|c| (c.0.clone(), c.1)));
-            rows.push((d, committed));
+            rows.push((g, d, committed, self.coordinator(g).await.ok()));
         }
         all.sort();
         all.dedup();
         let ends = self.offsets(&m, &all, -1).await;
         let out: Vec<Value> = rows
             .into_iter()
-            .map(|(d, committed)| {
+            .map(|(g, d, committed, coordinator)| {
                 let mut topics: Vec<&str> = committed.iter().map(|c| c.0.as_str()).collect();
                 topics.dedup();
-                let lag: i64 = committed.iter().map(|(t, p, o)| ends.get(&(t.clone(), *p)).map_or(0, |e| (e - o).max(0))).sum();
-                json!({"group": d.group_id.0.to_string(), "state": d.group_state.to_string(), "protocol_type": d.protocol_type.to_string(),
-                       "members": d.members.len(), "topics": topics, "lag": lag, "committed": committed.iter().map(|c| c.2.max(0)).sum::<i64>()})
+                let lag: Option<i64> = committed.iter().map(|(t, p, o)| lag(&m, &ends, t, *p, *o)).sum();
+                json!({"group": g, "state": d.state, "protocol_type": d.kind, "protocol": d.protocol, "coordinator": coordinator, "members": d.members.len(), "topics": topics, "lag": lag, "committed": committed.iter().map(|c| c.2.max(0)).sum::<i64>()})
             })
             .collect();
-        Ok(json!({"groups": out, "total": ids.len()}))
+        Ok(json!({"groups": out, "total": ids.len(), "unread": unread}))
     }
 
     pub async fn group(&self, g: &str) -> Result<Option<Value>> {
         let m = self.meta().await?;
-        let d = match self.describe_group(g).await {
+        let d = match self.describe_group(g, None).await {
             Ok(d) => d,
             Err(e) if e.to_string().contains("GROUP_ID_NOT_FOUND") => return Ok(None),
             Err(e) => return Err(e),
         };
-        let committed = self.committed(g).await?;
-        if d.group_state.as_str() == "Dead" && committed.is_empty() {
+        let committed = self.position(g, &d.kind).await?;
+        if d.state == "Dead" && committed.is_empty() {
             return Ok(None);
         }
         let mut owner: HashMap<(String, i32), String> = HashMap::new();
@@ -901,33 +985,30 @@ impl Cluster {
             .iter()
             .take(MAX_LISTED)
             .map(|mm| {
-                let a = ops::assignment(&mm.member_assignment);
-                for (t, ps) in &a {
+                for (t, ps) in &mm.assigned {
                     for p in ps {
-                        owner.insert((t.clone(), *p), mm.member_id.to_string());
+                        owner.insert((t.clone(), *p), mm.id.clone());
                     }
                 }
-                json!({"member_id": mm.member_id.to_string(), "instance_id": mm.group_instance_id.as_ref().map(|s| s.to_string()),
-                       "client_id": mm.client_id.to_string(), "host": mm.client_host.to_string(),
-                       "assigned": a.iter().map(|(t, ps)| json!({"topic": t, "partitions": ps})).collect::<Vec<_>>()})
+                json!({"member_id": mm.id, "instance_id": mm.instance, "client_id": mm.client, "host": mm.host,
+                       "assigned": mm.assigned.iter().map(|(t, ps)| json!({"topic": t, "partitions": ps})).collect::<Vec<_>>()})
             })
             .collect();
         let tps: Vec<(String, i32)> = committed.iter().map(|c| (c.0.clone(), c.1)).collect();
         let ends = self.offsets(&m, &tps, -1).await;
-        let mut total = 0;
+        let mut total = Some(0);
         let offsets: Vec<Value> = committed
             .into_iter()
             .take(MAX_LISTED)
             .map(|(t, p, o)| {
                 let end = ends.get(&(t.clone(), p)).copied();
-                let lag = end.map_or(0, |e| (e - o).max(0));
-                total += lag;
+                let lag = lag(&m, &ends, &t, p, o);
+                total = total.zip(lag).map(|(a, b)| a + b);
                 json!({"topic": t, "partition": p, "committed": o, "end": end, "lag": lag, "member": owner.get(&(t.clone(), p))})
             })
             .collect();
         Ok(Some(
-            json!({"group": g, "state": d.group_state.to_string(), "protocol_type": d.protocol_type.to_string(),
-                        "protocol": d.protocol_data.to_string(), "members": members, "offsets": offsets, "lag": total}),
+            json!({"group": g, "state": d.state, "protocol_type": d.kind, "protocol": d.protocol, "coordinator": self.coordinator(g).await.ok(), "members": members, "offsets": offsets, "lag": total}),
         ))
     }
 
@@ -935,8 +1016,16 @@ impl Cluster {
     pub async fn reset(&self, g: &str, v: &Value, execute: bool) -> Result<Value> {
         let m = self.meta().await?;
         let to = ops::ResetTo::parse(v)?;
-        let state = match self.describe_group(g).await {
-            Ok(d) => d.group_state.to_string(),
+        let state = match self.describe_group(g, None).await {
+            Ok(d) if matches!(d.kind.as_str(), "share" | "streams") => bail!(
+                "The console cannot move a {} group. Use Kafka's own tool for it.",
+                if d.kind == "share" {
+                    "share"
+                } else {
+                    "Streams"
+                }
+            ),
+            Ok(d) => d.state,
             Err(e) if e.to_string().contains("GROUP_ID_NOT_FOUND") => String::new(),
             Err(e) => return Err(e),
         };
@@ -955,7 +1044,12 @@ impl Cluster {
         let plan = ops::reset_plan(&to, &tps, &committed, &starts, &ends, &by_time)?;
         if execute {
             ops::check_resettable(g, &state)?;
-            let r = self.group_call(g, ops::commit_request(g, &plan.1)).await?;
+            let r = self
+                .group_call(g, ops::commit_request(g, &plan.1), |r| {
+                    let mut p = r.topics.iter().flat_map(|t| &t.partitions);
+                    p.find(|p| p.error_code != 0).map_or(0, |p| p.error_code)
+                })
+                .await?;
             ops::commit_result(&r)?;
             tracing::info!(
                 "console: reset offsets of group {g} on {} ({} partitions)",
@@ -974,6 +1068,7 @@ impl Cluster {
                 g,
                 DeleteGroupsRequest::default()
                     .with_groups_names(vec![GroupId(StrBytes::from_string(g.to_string()))]),
+                |r| r.results.first().map_or(0, |g| g.error_code),
             )
             .await?;
         self.coords.lock().unwrap().remove(g);
@@ -993,7 +1088,9 @@ impl Cluster {
             bail!("group {g} has no committed offsets on {topic}");
         }
         let r = self
-            .group_call(g, ops::offset_delete_request(g, topic, &parts))
+            .group_call(g, ops::offset_delete_request(g, topic, &parts), |r| {
+                r.error_code
+            })
             .await?;
         let out = ops::offset_delete_result(&r, topic)?;
         tracing::info!(
@@ -1030,10 +1127,9 @@ impl Cluster {
         Ok(out)
     }
 
-    /// Any broker forwards reassignments to the controller (KRaft).
     pub async fn reassign(&self, topic: &str, v: &Value) -> Result<Value> {
         let r = self
-            .call(BOOTSTRAP, ops::reassign_request(topic, v)?)
+            .call(self.controller().await, ops::reassign_request(topic, v)?)
             .await?;
         let out = ops::reassign_result(&r)?;
         tracing::info!(
@@ -1084,8 +1180,32 @@ impl Cluster {
             }
         }
         let parts: Vec<&PartMeta> = m.topics.iter().flat_map(|t| &t.parts).collect();
+        // A broker that is off is no longer in the metadata, but partitions still name it, and in
+        // VayuMQ so does the quorum.
+        let mut off: BTreeSet<i32> = parts
+            .iter()
+            .flat_map(|p| p.replicas.iter().copied())
+            .collect();
+        // VayuMQ brokers that only store data. The others also vote on who controls the cluster.
+        let mut storing: BTreeSet<i32> = BTreeSet::new();
+        if self.kind(&m) == "vayumq"
+            && let Ok(r) = self.call(BOOTSTRAP, quorum_request()).await
+        {
+            for p in r.topics.iter().flat_map(|t| &t.partitions) {
+                off.extend(p.current_voters.iter().map(|r| r.replica_id.0));
+                storing.extend(p.observers.iter().map(|r| r.replica_id.0));
+            }
+        }
+        off.extend(&storing);
+        off.retain(|id| *id >= 0 && !m.brokers.iter().any(|b| b.id == *id));
         let maintenance = if self.kind(&m) == "vayumq" {
-            let ids: Vec<_> = m.brokers.iter().map(|b| b.id.to_string()).collect();
+            let ids: Vec<_> = m
+                .brokers
+                .iter()
+                .map(|b| b.id)
+                .chain(off.iter().copied())
+                .map(|id| id.to_string())
+                .collect();
             self.configs_of(
                 4,
                 &ids.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -1095,24 +1215,48 @@ impl Cluster {
         } else {
             HashMap::new()
         };
-        let brokers: Vec<Value> = m
+        let out = |id: i32| {
+            maintenance
+                .get(&id.to_string())
+                .and_then(|c| c.get(MAINTENANCE))
+                .map(|v| v == "true")
+        };
+        let copies = |id: i32| parts.iter().filter(|p| p.replicas.contains(&id)).count();
+        let mut brokers: Vec<Value> = m
             .brokers
             .iter()
             .map(|b| {
                 let d = disk.get(&b.id);
                 json!({"id": b.id, "host": b.host, "port": b.port, "rack": b.rack, "controller": b.id == m.controller,
-                       "leaders": parts.iter().filter(|p| p.leader == b.id).count(), "replicas": parts.iter().filter(|p| p.replicas.contains(&b.id)).count(),
+                       "leaders": parts.iter().filter(|p| p.leader == b.id).count(), "replicas": copies(b.id),
                        "bytes": d.map(|d| d.0), "disk_total": d.map(|d| d.1).filter(|x| *x > 0), "disk_usable": d.map(|d| d.2).filter(|x| *x > 0),
-                       "maintenance": maintenance.get(&b.id.to_string()).and_then(|c| c.get(MAINTENANCE)).map(|v| v == "true"),
+                       "maintenance": out(b.id), "stores_only": storing.contains(&b.id),
                        "fenced": fenced.get(&b.id)})
             })
             .collect();
+        brokers.extend(off.iter().map(|id| {
+            json!({"id": id, "host": "", "port": 0, "rack": null, "controller": false, "leaders": 0, "replicas": copies(*id),
+                   "bytes": null, "disk_total": null, "disk_usable": null, "maintenance": out(*id), "stores_only": storing.contains(id), "fenced": true})
+        }));
         let kind = self.kind(&m);
         Ok(
             json!({"cluster_id": m.cluster_id, "controller": m.controller, "kind": kind, "kind_label": ops::kind_label(kind), "brokers": brokers,
                   "partitions": parts.len(), "under_replicated": parts.iter().filter(|p| p.isr.len() < p.replicas.len()).count(),
                   "offline": parts.iter().filter(|p| p.leader < 0).count()}),
         )
+    }
+
+    /// VayuMQ's maintenance mode: the broker hands its work to the others, so it can be restarted
+    /// without anyone noticing. The cluster refuses it when that would not be safe, and says why.
+    pub async fn set_maintenance(&self, id: i32, on: bool) -> Result<Value> {
+        let m = self.meta_fresh().await?;
+        if self.kind(&m) != "vayumq" || (on && !m.brokers.iter().any(|b| b.id == id)) {
+            bail!("this cluster has no maintenance mode for broker {id}");
+        }
+        let v = json!({"set": {MAINTENANCE: if on { "true" } else { "false" }}});
+        let req = ops::alter_configs_request(4, &id.to_string(), &v)?;
+        // Not to the broker itself: it may be down.
+        ops::alter_configs_result(self.call(self.controller().await, req).await?)
     }
 
     pub async fn broker_configs(&self, id: i32) -> Result<Value> {
@@ -1136,66 +1280,10 @@ impl Cluster {
         }
     }
 
-    pub async fn security(&self) -> Result<Value> {
-        let r = self.call(BOOTSTRAP, ops::describe_acls_request()).await?;
-        let (authorizer, acls, note) = match r.error_code {
-            0 => (true, ops::acl_rows(&r), None),
-            54 => (false, vec![], None),
-            c => (
-                false,
-                vec![],
-                Some(
-                    r.error_message
-                        .as_deref()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| ops::err_name(c)),
-                ),
-            ),
-        };
-        let mut users = vec![];
-        if self.supports(ApiKey::DescribeUserScramCredentials)
-            && let Ok(u) = self
-                .call(
-                    BOOTSTRAP,
-                    DescribeUserScramCredentialsRequest::default().with_users(None),
-                )
-                .await
-            && u.error_code == 0
-        {
-            users = u
-                .results
-                .iter()
-                .filter(|x| x.error_code == 0)
-                .map(|x| {
-                    json!({"name": x.user.to_string(), "mechanisms": x.credential_infos.iter().map(|c| json!({"mechanism": if c.mechanism == 1 { "SCRAM-SHA-256" } else { "SCRAM-SHA-512" }, "iterations": c.iterations})).collect::<Vec<_>>()})
-                })
-                .collect();
-        }
-        Ok(
-            json!({"remote": true, "authorizer": authorizer, "acl_error": note, "super_users": [], "allow_if_no_acl": null,
-                              "users": users,
-                              "acl_total": acls.len(), "acls": acls.into_iter().take(MAX_LISTED).collect::<Vec<_>>(),
-            }),
-        )
-    }
-
-    pub async fn create_acl(&self, v: &Value) -> Result<Value> {
-        ops::create_acls_result(
-            self.call(BOOTSTRAP, ops::create_acls_request(&ops::acl_spec(v)?))
-                .await?,
-        )
-    }
-
-    pub async fn delete_acl(&self, v: &Value) -> Result<Value> {
-        ops::delete_acls_result(
-            self.call(BOOTSTRAP, ops::delete_acls_request(&ops::acl_spec(v)?))
-                .await?,
-        )
-    }
-
-    /// Create a SCRAM user or change their password (any broker forwards it to the controller).
+    /// Create a SCRAM user or change their password.
     pub async fn upsert_user(&self, v: &Value) -> Result<Value> {
-        ops::scram_result(&self.call(BOOTSTRAP, ops::scram_upsert_request(v)?).await?)
+        let node = self.controller().await;
+        ops::scram_result(&self.call(node, ops::scram_upsert_request(v)?).await?)
     }
 
     /// Delete one mechanism of a user, or all of them when `mechanism` is None.
@@ -1226,13 +1314,10 @@ impl Cluster {
         if mechs.is_empty() {
             bail!("no SCRAM user {name}");
         }
+        let node = self.controller().await;
         // Kafka refuses the same user twice in one request: one call per mechanism.
         for m in mechs {
-            ops::scram_result(
-                &self
-                    .call(BOOTSTRAP, ops::scram_delete_request(name, m))
-                    .await?,
-            )?;
+            ops::scram_result(&self.call(node, ops::scram_delete_request(name, m)).await?)?;
         }
         Ok(json!({"ok": true}))
     }
@@ -1264,6 +1349,7 @@ impl Cluster {
         // consumed rate is measured over the last ~15 s instead of one 3 s step, or it flickers to 0.
         let mut outs_hist: std::collections::VecDeque<(Instant, HashMap<String, i64>)> =
             Default::default();
+        let mut known: HashMap<(String, i32), i64> = HashMap::new();
         let mut idle_since: Option<Instant> = None;
         let mut tick = tokio::time::interval(SAMPLE_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1280,9 +1366,16 @@ impl Cluster {
             idle_since = None;
             let Ok(m) = self.meta().await else { continue };
             let tps = Self::all_tps(&m, 20_000);
-            let ends = self.offsets(&m, &tps, -1).await;
+            let mut ends = self.offsets(&m, &tps, -1).await;
+            // One that gives no answer stays where it was, or its return would look like a burst.
+            for k in tps {
+                if let (false, Some(e)) = (ends.contains_key(&k), known.get(&k)) {
+                    ends.insert(k, *e);
+                }
+            }
+            known = ends;
             let mut ins: HashMap<String, i64> = HashMap::new();
-            for ((t, _), e) in &ends {
+            for ((t, _), e) in &known {
                 // Internal topics (__consumer_offsets, ...) would top "busiest topics" with offset commits.
                 if t.starts_with("__") {
                     continue;
@@ -1290,7 +1383,7 @@ impl Cluster {
                 *ins.entry(t.clone()).or_default() += e;
             }
             let mut outs: HashMap<String, i64> = HashMap::new();
-            for g in self.list_groups(&m).await.iter().take(SAMPLE_GROUPS) {
+            for (g, _) in self.list_groups(&m).await.iter().take(SAMPLE_GROUPS) {
                 for (t, _, o) in self.committed(g).await.unwrap_or_default() {
                     *outs.entry(t).or_default() += o;
                 }

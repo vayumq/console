@@ -9,6 +9,7 @@ metadata:
 spec:
   # Sessions live in memory: one replica.
   replicas: 1
+  strategy: { type: Recreate }
   selector:
     matchLabels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
   template:
@@ -17,7 +18,7 @@ spec:
       annotations:
         checksum/config: {{ .Values.config | sha256sum }}
     spec:
-      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532 }
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 }
       containers:
         - name: console
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -48,6 +49,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/vayu-console/console.toml, subPath: console.toml }
             - { name: tls, mountPath: /etc/vayu-console/tls, readOnly: true }
+            {{- if .Values.storage.size }}
+            - { name: data, mountPath: /data }
+            {{- end }}
             {{- if .Values.existingSecret }}
             - { name: secret, mountPath: /etc/vayu-console/secret, readOnly: true }
             {{- end }}
@@ -56,6 +60,10 @@ spec:
           configMap: { name: {{ .Release.Name }}-vayu-console }
         - name: tls
           secret: { secretName: {{ $tls }} }
+        {{- if .Values.storage.size }}
+        - name: data
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-vayu-console }
+        {{- end }}
         {{- if .Values.existingSecret }}
         - name: secret
           secret: { secretName: {{ .Values.existingSecret }} }

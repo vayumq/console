@@ -202,9 +202,10 @@ pub fn validate_config(name: &str, value: &str) -> Result<(), String> {
                 Err("cleanup.policy must be delete, compact or compact,delete".into())
             }
         }
-        "retention.ms" | "retention.bytes" | "local.retention.ms" | "local.retention.bytes" => {
-            int(-2)
-        }
+        // -2 on Kafka's local.retention.*: the same as retention.*. -1: no limit, also for
+        // Redpanda's retention.local.target.*. The broker refuses the ones it does not take.
+        n if n.contains("retention.") => int(-2),
+        "segment.ms" => int(-1),
         "min.cleanable.dirty.ratio" => match v.parse::<f64>() {
             Ok(f) if (0.0..=1.0).contains(&f) => Ok(()),
             _ => Err("min.cleanable.dirty.ratio must be between 0 and 1 (for example 0.5)".into()),
@@ -252,7 +253,7 @@ pub fn kind_label(kind: &str) -> &'static str {
 use vayumq_client::kafka_protocol::messages::*;
 use vayumq_client::kafka_protocol::protocol::StrBytes;
 
-fn sb(s: &str) -> StrBytes {
+pub(super) fn sb(s: &str) -> StrBytes {
     StrBytes::from_string(s.to_string())
 }
 
@@ -349,9 +350,13 @@ pub fn create_partitions_result(r: CreatePartitionsResponse) -> Result<Value> {
 }
 
 /// Resource types / patterns / operations / permissions by name or number (Kafka's enums).
-fn acl_code(v: &Value, k: &str, names: &[(&str, i8)]) -> Result<i8> {
+pub(super) fn acl_code(v: &Value, k: &str, names: &[(&str, i8)]) -> Result<i8> {
     if let Some(n) = v[k].as_i64() {
-        return Ok(n as i8);
+        return names
+            .iter()
+            .map(|x| x.1)
+            .find(|c| i64::from(*c) == n)
+            .with_context(|| format!("unknown {k} {n}"));
     }
     let s = v[k]
         .as_str()
@@ -364,7 +369,7 @@ fn acl_code(v: &Value, k: &str, names: &[(&str, i8)]) -> Result<i8> {
         .map(|x| x.1)
         .ok_or_else(|| anyhow::anyhow!("unknown {k} {:?}", v[k]))
 }
-const RES: &[(&str, i8)] = &[
+pub(super) const RES: &[(&str, i8)] = &[
     ("topic", 2),
     ("group", 3),
     ("cluster", 4),
@@ -372,8 +377,8 @@ const RES: &[(&str, i8)] = &[
     ("delegationtoken", 6),
     ("user", 7),
 ];
-const PAT: &[(&str, i8)] = &[("literal", 3), ("prefixed", 4)];
-const OPS: &[(&str, i8)] = &[
+pub(super) const PAT: &[(&str, i8)] = &[("literal", 3), ("prefixed", 4)];
+pub(super) const OPS: &[(&str, i8)] = &[
     ("all", 2),
     ("read", 3),
     ("write", 4),
@@ -389,113 +394,7 @@ const OPS: &[(&str, i8)] = &[
     ("describetokens", 14),
     ("twophasecommit", 15),
 ];
-const PERM: &[(&str, i8)] = &[("deny", 2), ("allow", 3)];
-
-pub struct AclSpec {
-    pub resource_type: i8,
-    pub name: String,
-    pub pattern: i8,
-    pub principal: String,
-    pub host: String,
-    pub operation: i8,
-    pub permission: i8,
-}
-
-pub fn acl_spec(v: &Value) -> Result<AclSpec> {
-    let principal = v["principal"].as_str().unwrap_or("").trim().to_string();
-    if !principal.contains(':') {
-        bail!("principal must look like User:alice");
-    }
-    let mut name = v["name"].as_str().unwrap_or("").trim().to_string();
-    let resource_type = acl_code(v, "resource_type", RES)?;
-    if resource_type == 4 {
-        name = "kafka-cluster".into();
-    }
-    if name.is_empty() {
-        bail!("name the topic, group or transactional id (or * for all)");
-    }
-    Ok(AclSpec {
-        resource_type,
-        name,
-        pattern: if v["pattern"].is_null() {
-            3
-        } else {
-            acl_code(v, "pattern", PAT)?
-        },
-        principal,
-        host: v["host"]
-            .as_str()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .unwrap_or("*")
-            .to_string(),
-        operation: acl_code(v, "operation", OPS)?,
-        permission: if v["permission"].is_null() {
-            3
-        } else {
-            acl_code(v, "permission", PERM)?
-        },
-    })
-}
-
-pub fn create_acls_request(a: &AclSpec) -> CreateAclsRequest {
-    CreateAclsRequest::default().with_creations(vec![
-        create_acls_request::AclCreation::default()
-            .with_resource_type(a.resource_type)
-            .with_resource_name(sb(&a.name))
-            .with_resource_pattern_type(a.pattern)
-            .with_principal(sb(&a.principal))
-            .with_host(sb(&a.host))
-            .with_operation(a.operation)
-            .with_permission_type(a.permission),
-    ])
-}
-
-pub fn create_acls_result(r: CreateAclsResponse) -> Result<Value> {
-    for x in &r.results {
-        if x.error_code != 0 {
-            bail!(
-                "{}",
-                x.error_message
-                    .as_deref()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| err_name(x.error_code))
-            );
-        }
-    }
-    Ok(json!({"ok": true}))
-}
-
-/// Deletes exactly this binding.
-pub fn delete_acls_request(a: &AclSpec) -> DeleteAclsRequest {
-    DeleteAclsRequest::default().with_filters(vec![
-        delete_acls_request::DeleteAclsFilter::default()
-            .with_resource_type_filter(a.resource_type)
-            .with_resource_name_filter(Some(sb(&a.name)))
-            .with_pattern_type_filter(a.pattern)
-            .with_principal_filter(Some(sb(&a.principal)))
-            .with_host_filter(Some(sb(&a.host)))
-            .with_operation(a.operation)
-            .with_permission_type(a.permission),
-    ])
-}
-
-pub fn delete_acls_result(r: DeleteAclsResponse) -> Result<Value> {
-    let mut n = 0;
-    for x in &r.filter_results {
-        if x.error_code != 0 {
-            bail!(
-                "{}",
-                x.error_message
-                    .as_deref()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| err_name(x.error_code))
-            );
-        }
-        n += x.matching_acls.len();
-    }
-    Ok(json!({"deleted": n}))
-}
+pub(super) const PERM: &[(&str, i8)] = &[("deny", 2), ("allow", 3)];
 
 /// DescribeAcls for everything, flattened to the rows the Security screen shows.
 pub fn describe_acls_request() -> DescribeAclsRequest {
@@ -739,6 +638,28 @@ pub fn reassign_result(r: &AlterPartitionReassignmentsResponse) -> Result<Value>
 }
 
 pub fn config_row(c: describe_configs_response::DescribeConfigsResourceResult) -> Value {
+    // Synonyms run from the value in use down to the built-in default (5). For a topic's own
+    // value, the next one down is what a reset goes back to. It can be in another unit:
+    // retention.ms falls back to log.retention.hours.
+    let default = c
+        .synonyms
+        .iter()
+        .filter(|s| s.source == 5 || (c.config_source == 1 && s.source != 1))
+        .filter(|_| !c.is_sensitive)
+        .find_map(|s| {
+            let v = s.value.as_ref()?.to_string();
+            let ms = match s.name.rsplit('.').next() {
+                Some("hours") => 3_600_000,
+                Some("minutes") => 60_000,
+                _ => 1,
+            };
+            match v.parse::<i64>() {
+                Ok(n) if ms > 1 && n > 0 && c.name.ends_with(".ms") => {
+                    Some(n.saturating_mul(ms).to_string())
+                }
+                _ => Some(v),
+            }
+        });
     // ConfigSource: 1 topic override, 2 dynamic broker, 3 dynamic default broker, 4 static broker,
     // 5 default, 6 dynamic broker logger, 7 client metrics, 8 group.
     let source = match c.config_source {
@@ -751,7 +672,7 @@ pub fn config_row(c: describe_configs_response::DescribeConfigsResourceResult) -
     };
     json!({"name": c.name.to_string(), "value": if c.is_sensitive { None } else { c.value.map(|v| v.to_string()) },
            "default": c.config_source != 1 && c.config_source != 2, "source": source, "read_only": c.read_only,
-           "sensitive": c.is_sensitive, "doc": c.documentation.map(|d| d.to_string())})
+           "default_value": default, "boolean": c.config_type == 1, "sensitive": c.is_sensitive, "doc": c.documentation.map(|d| d.to_string())})
 }
 
 /// Which member owns which partitions, from a classic consumer-protocol assignment.
@@ -776,6 +697,9 @@ pub fn assignment(b: &Bytes) -> Vec<(String, Vec<i32>)> {
 /// Error codes as their Kafka names (with a plain-words hint for the common ones).
 pub fn err_name(code: i16) -> String {
     let s = match code {
+        -1 => {
+            "UNKNOWN_SERVER_ERROR: the cluster failed and did not say why; try again, then look at the broker's log"
+        }
         3 => "UNKNOWN_TOPIC_OR_PARTITION: no such topic or partition",
         7 => "REQUEST_TIMED_OUT",
         15 => "COORDINATOR_NOT_AVAILABLE: the group coordinator is starting, try again",
@@ -788,10 +712,14 @@ pub fn err_name(code: i16) -> String {
         36 => "TOPIC_ALREADY_EXISTS",
         37 => "INVALID_PARTITIONS: a topic's partition count can only grow",
         38 => "INVALID_REPLICATION_FACTOR",
+        39 => "INVALID_REPLICA_ASSIGNMENT: these brokers cannot take the partition",
         40 => "INVALID_CONFIG",
+        41 => "NOT_CONTROLLER: the cluster is choosing a new controller, try again",
         42 => "INVALID_REQUEST",
         54 => "SECURITY_DISABLED: the cluster has no authorizer, so ACLs are not enforced",
+        60 => "REASSIGNMENT_IN_PROGRESS: the partition is already moving",
         69 => "GROUP_ID_NOT_FOUND",
+        85 => "NO_REASSIGNMENT_IN_PROGRESS: it is not moving, it may have just finished",
         44 => "POLICY_VIOLATION",
         86 => "GROUP_SUBSCRIBED_TO_TOPIC: members of the group still read this topic",
         _ => "",
@@ -1089,6 +1017,36 @@ mod tests {
         assert!(validate_config("message.timestamp.type", "LogAppendTime").is_ok());
         assert!(validate_config("Bad Name", "1").is_err());
         assert!(validate_config("some.future.flag", "anything").is_ok());
+    }
+
+    #[test]
+    fn config_defaults() {
+        use describe_configs_response::{DescribeConfigsResourceResult, DescribeConfigsSynonym};
+        let syn = |n: &str, v: Option<&str>, source: i8| {
+            DescribeConfigsSynonym::default()
+                .with_name(sb(n))
+                .with_value(v.map(sb))
+                .with_source(source)
+        };
+        let row = |source: i8, secret: bool| {
+            config_row(
+                DescribeConfigsResourceResult::default()
+                    .with_name(sb("retention.ms"))
+                    .with_value(Some(sb("5")))
+                    .with_config_source(source)
+                    .with_is_sensitive(secret)
+                    .with_synonyms(vec![
+                        syn("retention.ms", Some("5"), 1),
+                        syn("log.retention.ms", None, 4),
+                        syn("log.retention.minutes", Some("30"), 4),
+                        syn("log.retention.hours", Some("168"), 5),
+                    ]),
+            )["default_value"]
+                .clone()
+        };
+        assert_eq!(row(1, false), "1800000"); // reset: the broker's 30 minutes
+        assert_eq!(row(4, false), "604800000"); // the built-in 168 hours
+        assert_eq!(row(1, true), Value::Null);
     }
 
     #[test]

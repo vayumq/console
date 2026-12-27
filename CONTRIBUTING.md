@@ -7,13 +7,8 @@ Build (Rust 2024, Node 24):
 cargo build --release
 ```
 
-`vayumq-client` is not on crates.io yet. Point Cargo at a VayuMQ checkout in
-a local, gitignored `.cargo/config.toml`:
-
-```toml
-[patch.crates-io]
-vayumq-client = { path = "/path/to/vayumq/crates/vayumq-client" }
-```
+`vayumq-client` comes from the tagged VayuMQ repository. To try a local change of it, use a `[patch]` in your own gitignored
+`.cargo/config.toml`.
 
 Develop with `cargo run -- --bootstrap localhost:9092 --allow-writes` and `cd ui && npm run dev`
 (port 49173, proxies `/api` to the console on 49080: add `--listen 127.0.0.1:49080`).

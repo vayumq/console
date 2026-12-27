@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Cubiconix Technologies Private Limited
-// Overview: a one-line plain-language health headline, the metric row, live charts, checks,
-// consumer groups by lag and the brokers.
+// Overview: how the cluster is, in one sentence, and what needs care; then the key figures, live
+// traffic, the consumer groups furthest behind, checks and the brokers.
 
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api, enc, type Brokers, type Group, type Overview as Ov } from "./api";
+import type { ConnectCluster } from "./connectors";
 import { PathBar, useCluster, useOverview, useTopics } from "./shell";
-import { useLive } from "./live";
-import { ErrorNote, Spark } from "./ui";
-import { bytes, int, plural, short, uptime } from "./format";
+import { topicRates, useLive } from "./live";
+import { Icon } from "./icons";
+import { Chart, Empty, Loading } from "./ui";
+import { bytes, groupState, int, plural, short } from "./format";
 import { Connect, useDiagnostics } from "./connect";
+import type { Issue } from "./news";
 import st from "./overview.module.css";
 
 export const useBrokers = (c: string) => useQuery({ queryKey: [c, "brokers"], queryFn: () => api<Brokers>(`/clusters/${enc(c)}/brokers`), refetchInterval: 10000 });
-export const useGroups = (c: string) => useQuery({ queryKey: [c, "groups"], queryFn: () => api<{ groups: Group[]; total: number }>(`/clusters/${enc(c)}/groups`), refetchInterval: 5000 });
+export const useGroups = (c: string) => useQuery({ queryKey: [c, "groups"], queryFn: () => api<{ groups: Group[]; total: number; unread: string[] }>(`/clusters/${enc(c)}/groups`), refetchInterval: 5000 });
 
 type Trend = "growing" | "shrinking" | "steady";
 /** Lag over the last minute of polls, per group: is it getting worse? */
@@ -23,7 +27,7 @@ export function useTrends(groups: Group[] | undefined): Record<string, Trend> {
   const now = Date.now();
   for (const g of groups ?? []) {
     const h = hist.current.get(g.group) ?? [];
-    if (!h.length || now - h[h.length - 1].t > 2000) h.push({ t: now, lag: g.lag });
+    if (g.lag != null && (!h.length || now - h[h.length - 1].t > 2000)) h.push({ t: now, lag: g.lag });
     while (h.length > 1 && now - h[0].t > 60_000) h.shift();
     hist.current.set(g.group, h);
   }
@@ -38,44 +42,40 @@ export function useTrends(groups: Group[] | undefined): Record<string, Trend> {
   return out;
 }
 
-type Check = { level: "ok" | "warn" | "bad"; text: string };
-
-function checks(o: Ov, b: Brokers | undefined, groups: Group[], trends: Record<string, Trend>, p99: number | null): Check[] {
-  const out: Check[] = [];
-  const down = b ? b.brokers.filter((x) => x.fenced).length : 0;
-  out.push(down ? { level: "bad", text: `${plural(down, "broker")} fenced (not serving)` } : { level: "ok", text: `${o.brokers === 1 ? "The broker is" : `All ${o.brokers} brokers are`} in the cluster${b?.brokers.some((x) => x.fenced != null) ? " and unfenced" : ""}` });
-  if (o.offline) out.push({ level: "bad", text: `${plural(o.offline, "partition")} offline: no leader, nothing can be read or written` });
-  if (o.under_replicated) out.push({ level: "warn", text: `${plural(o.under_replicated, "partition")} under-replicated` });
-  if (!o.offline && !o.under_replicated) out.push({ level: "ok", text: "Every partition has a leader and a full ISR" });
-  for (const g of groups.filter((g) => trends[g.group] === "growing").slice(0, 3)) out.push({ level: "warn", text: `${g.group} is ${int(g.lag)} messages behind and falling further` });
-  const stopped = groups.filter((g) => g.members === 0 && g.lag > 0);
-  if (stopped.length) out.push({ level: "warn", text: `${stopped.length === 1 ? stopped[0].group + " has" : stopped.length + " groups have"} no members and ${int(stopped.reduce((s, g) => s + g.lag, 0))} unread messages` });
-  const disks = (b?.brokers ?? []).filter((x) => x.disk_total && x.disk_usable != null);
-  const fullest = disks.sort((x, y) => x.disk_usable! / x.disk_total! - y.disk_usable! / y.disk_total!)[0];
-  if (fullest) {
-    const used = 1 - fullest.disk_usable! / fullest.disk_total!;
-    out.push({ level: used > 0.85 ? "warn" : "ok", text: `Fullest disk is broker ${fullest.id} at ${Math.round(used * 100)}% (${bytes(fullest.disk_usable)} free)` });
-  }
-  if (o.fsync_before_ack != null) {
-    const fast = o.ack_before_fsync_topics?.length ?? 0;
-    const lat = p99 != null ? `Produce p99 ${p99.toFixed(1)} ms, ` : "";
-    out.push(fast ? { level: "ok", text: `${lat}${plural(fast, "topic")} acknowledged before fsync (opt-in)` } : { level: "ok", text: `${lat}fsync before ack on all topics` });
-  }
-  return out;
+/** "prod-mumbai is healthy", and what needs care, worst first. */
+export function health(name: string, base: string, o: Ov, groups: Group[], trends: Record<string, Trend>, fenced: number, connect: ConnectCluster[] = []): { title: string; level: "ok" | "warn" | "bad"; issues: Issue[] } {
+  const issues: Issue[] = [];
+  const add = (id: string, n: number | string[], text: string, to: string, label: string, more: Partial<Issue> = {}) => issues.push({ id, n: typeof n === "number" ? n : n.length, who: typeof n === "number" ? [] : n, text, to: base + to, label, ...more });
+  if (o.offline) add("offline", o.offline, `${plural(o.offline, "partition")} offline: nobody can read or write there.`, "/brokers", "Open brokers", { bad: true });
+  if (fenced) add("fenced", fenced, `${plural(fenced, "broker")} not serving.`, "/brokers", "Open brokers");
+  if (o.under_replicated) add("copies", o.under_replicated, `${plural(o.under_replicated, "partition")} with a copy missing or behind.`, "/topics?show=under-replicated", "Show topics");
+  const serious = issues.length > 0;
+  const say = (id: string, gs: Group[], one: (g: Group) => string, more: string, q: string) => {
+    const who = gs.map((g) => g.group), soft = id === "behind";
+    if (gs.length === 1) add(id, who, one(gs[0]), `/groups/${enc(gs[0].group)}`, "Open group", { soft });
+    else if (gs.length) add(id, who, `${plural(gs.length, "group")} ${more}`, `/groups${q}`, "Show groups", { soft });
+  };
+  say("behind", groups.filter((g) => trends[g.group] === "growing" && g.members > 0), (g) => `${g.group} is falling behind${g.lag == null ? "" : `: ${plural(g.lag, "message")} to read`}.`, "are falling behind.", "?behind=1");
+  say("stopped", groups.filter((g) => g.members === 0 && !!g.lag), (g) => `${g.group} has stopped. ${plural(g.lag!, "message")} ${g.lag === 1 ? "is" : "are"} waiting.`, "have stopped with messages still to read.", "?state=stopped");
+  for (const k of connect) if (k.error) add(`connect ${k.name}`, 1, `Kafka Connect ${k.name} is not answering.`, "/connectors", "Show connectors");
+  const failed = connect.flatMap((k) => k.connectors).filter((x) => x.failed > 0 || x.state === "FAILED");
+  if (failed.length) add("failing", failed.map((x) => x.name), failed.length === 1 ? `Connector ${failed[0].name} is failing.` : `${failed.length} connectors are failing.`, "/connectors?show=failing", failed.length === 1 ? "Show connector" : "Show connectors");
+  return { title: o.offline ? `${name} is partly down` : serious ? `${name} needs attention` : `${name} is healthy`, level: o.offline ? "bad" : serious ? "warn" : "ok", issues };
 }
 
-/** "prod-mumbai is healthy · 2 groups falling behind" */
-function headline(name: string, o: Ov, groups: Group[], trends: Record<string, Trend>, fenced: number): [string, string[], boolean] {
-  const issues: string[] = [];
-  if (o.offline) issues.push(`${plural(o.offline, "partition")} offline`);
-  if (fenced) issues.push(`${plural(fenced, "broker")} fenced`);
-  if (o.under_replicated) issues.push(`${plural(o.under_replicated, "partition")} under-replicated`);
-  const serious = issues.length > 0;
-  const behind = groups.filter((g) => trends[g.group] === "growing").length;
-  if (behind) issues.push(`${plural(behind, "group")} falling behind`);
-  const stopped = groups.filter((g) => g.members === 0 && g.lag > 0).length;
-  if (stopped) issues.push(`${plural(stopped, "stopped group")} with unread messages`);
-  return [o.offline ? `${name} is partly down` : serious ? `${name} needs attention` : `${name} is healthy`, issues, serious];
+/** What needs care in this cluster, for the cutout, the menu and the overview: the same everywhere. `ready` once
+ *  every answer is in, so that a slow one is not taken for a new problem. */
+export function useHealth(c: { id: string; name: string; connect: boolean }) {
+  const o = useOverview(c.id).data;
+  const groups = useGroups(c.id).data?.groups;
+  const br = useBrokers(c.id);
+  const fenced = br.data?.brokers.filter((b) => b.fenced).length ?? 0;
+  const cn = useQuery({ queryKey: [c.id, "connect"], enabled: c.connect, queryFn: () => api<{ connect: ConnectCluster[] }>(`/clusters/${enc(c.id)}/connect`), refetchInterval: 15000 });
+  const trends = useTrends(groups);
+  // A consumer that keeps up is always a few seconds behind, because it commits every few seconds. Not a problem.
+  const rates = topicRates(useLive(c.id).samples);
+  for (const g of groups ?? []) if (g.lag != null && g.lag < 30 * g.topics.reduce((n, t) => n + (rates[t] ?? 0), 0)) delete trends[g.group];
+  return o && groups ? { ...health(c.name, `/c/${enc(c.id)}`, o, groups, trends, fenced, cn.data?.connect), ready: !!br.data && (!c.connect || !!cn.data) } : null;
 }
 
 export function Overview() {
@@ -84,178 +84,106 @@ export function Overview() {
   const br = useBrokers(c.id);
   const gr = useGroups(c.id);
   const live = useLive(c.id);
-  const trends = useTrends(gr.data?.groups);
+  const h = useHealth(c);
   const tl = useTopics(c.id).data?.topics;
   const [connect, setConnect] = useState(false);
   const diagnostics = useDiagnostics(c);
   const s = live.samples;
-  const last = s[s.length - 1];
   const o = ov.data;
-  if (!o) return (<><PathBar parts={["overview"]} /><div className={st.body}>{ov.error ? <ErrorNote error={ov.error} /> : <span className="dim">Asking the cluster…</span>}</div></>);
+  if (!o) return (<><PathBar parts={["overview"]} /><div className="page">{ov.error ? <Empty pic="offline" title="The cluster does not answer"><p role="alert">{ov.error.message}</p></Empty> : <Loading />}</div></>);
   const groups = gr.data?.groups ?? [];
   const fenced = br.data?.brokers.filter((b) => b.fenced).length ?? 0;
-  const [head, issues, bad] = headline(c.name, o, groups, trends, fenced);
-  const racks = [...new Set((br.data?.brokers ?? []).map((b) => b.rack).filter(Boolean))];
-  const internal = tl?.filter((t) => t.internal).length;
-  const byLag = [...groups].sort((a, b) => b.lag - a.lag).slice(0, 6);
-  const nodeUp = new Map((o.nodes ?? []).map((n) => [n.node_id, n.uptime_s]));
-  const p99s = s.map((x) => x.p99 ?? 0);
-  const charts: [string, number[], string, number?][] = [
-    ["in msg/s", s.map((x) => x.in[0]), short(last?.in[0])],
-    ["out msg/s", s.map((x) => x.out[0]), short(last?.out[0])],
-    c.admin ? ["produce p99 ms", p99s, last?.p99 != null ? last.p99.toFixed(1) : "–"] : ["in bytes/s", s.map((x) => x.in[1] ?? 0), bytes(last?.in[1])],
-    c.admin ? ["connections", s.map((x) => x.conns ?? 0), int(last?.conns)] : ["out bytes/s", s.map((x) => x.out[1] ?? 0), bytes(last?.out[1])],
-  ];
+  const rates = topicRates(s);
+  const busy = (tl ?? []).filter((t) => !t.internal).sort((a, b) => (rates[b.name] ?? 0) - (rates[a.name] ?? 0) || (b.messages ?? 0) - (a.messages ?? 0)).slice(0, 5);
+  const byLag = [...groups].sort((a, b) => (b.lag ?? 0) - (a.lag ?? 0)).slice(0, 5);
+  const recent = s.slice(-30);
+  const down = o.offline ? `${plural(o.offline, "partition")} can’t be used` : fenced ? `${fenced} of ${plural(br.data?.brokers.length ?? o.brokers, "broker")} not working` : o.brokers === 1 ? "The broker is working" : `All ${o.brokers} brokers are working`;
   return (
     <>
-      <PathBar parts={["overview"]} meta={`${o.kind_label}${o.cluster_id ? ` · ${o.cluster_id}` : ""}`}>
-        <button className="btn" onClick={() => setConnect(true)}>
-          Connect
-        </button>
-        <button className="btn" onClick={diagnostics} title="Download what the console sees as one JSON file, for a support ticket">
-          Diagnostics bundle
-        </button>
+      <PathBar parts={["overview"]}>
+        <button className="btn" onClick={diagnostics} title="Download what the console sees as one JSON file, for a support ticket">Diagnostics bundle</button>
+        <button className="btn go" onClick={() => setConnect(true)}>Connect an app</button>
       </PathBar>
       {connect && <Connect c={c} onClose={() => setConnect(false)} />}
-      <div className={st.body}>
-        <h1 className={st.head}>
-          <span className={bad ? "bad" : ""}>{head}</span>
-          {issues.map((i) => (
-            <span key={i} className={st.issue}>
-              {" · "}
-              {i}
-            </span>
-          ))}
-        </h1>
-        <div className={st.health}>
+      <div className="page">
+        <section className={`box ${st.cluster}`}>
           <div>
-            <div className="lbl">brokers</div>
-            <div className={st.v}>
-              {o.brokers - fenced}
-              <small>/{o.brokers} up</small>
-            </div>
-            <div className={st.s}>
-              controller {o.controller}
-              {racks.length ? ` · racks ${racks.join(" ")}` : ""}
-            </div>
-          </div>
-          <div>
-            <div className="lbl">partitions</div>
-            <div className={st.v}>{int(o.partitions)}</div>
-            <div className={st.s}>
-              {o.under_replicated} under-replicated · {o.offline} offline
-            </div>
-          </div>
-          <div>
-            <div className="lbl">topics</div>
-            <div className={st.v}>{int(o.topics)}</div>
-            <div className={st.s}>{internal == null ? "…" : `${o.topics - internal} user · ${internal} internal`}</div>
-          </div>
-          <div>
-            <div className="lbl">stored</div>
-            <div className={st.v}>
-              {o.data_bytes == null ? "–" : bytes(o.data_bytes).split(" ")[0]}
-              <small> {o.data_bytes == null ? "" : bytes(o.data_bytes).split(" ")[1]}</small>
-            </div>
-            <div className={st.s}>{o.data_bytes == null ? "the cluster does not report disk use" : `${bytes(o.data_bytes / Math.max(1, o.brokers))} per broker`}</div>
-          </div>
-        </div>
-        <div className={st.charts}>
-          {charts.map(([l, v, now]) => (
-            <div key={l}>
-              <div className={st.top}>
-                <span className="lbl">{l}</span>
-                <span className="mono">{now}</span>
-              </div>
-              <Spark values={v} />
-            </div>
-          ))}
-        </div>
-        <div className={st.cols}>
-          <div className="box">
-            <div className="h">
-              <span className="lbl">checks</span>
-            </div>
-            <div className={st.checks}>
-              {checks(o, br.data, groups, trends, last?.p99 ?? null).map((k, i) => (
-                <div key={i}>
-                  <span className={k.level === "ok" ? "dim" : k.level}>{k.level}</span>
-                  {k.text}
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="box">
-            <div className="h">
-              <span className="lbl">consumer groups by lag</span>
-              {gr.data && <span className="dim small">{plural(gr.data.total, "group")}</span>}
-            </div>
-            {gr.error ? (
-              <div className="empty">{(gr.error as Error).message}</div>
-            ) : !byLag.length ? (
-              <div className="empty">{gr.data ? "No consumer groups yet." : "…"}</div>
+            <p>{c.name}</p>
+            <h2>{down}</h2>
+            <p>
+              {plural(o.topics, "topic")}, {bytes(o.data_bytes)} stored. <Link to="/c/$cluster/brokers" params={{ cluster: c.id }}>View brokers</Link>
+            </p>
+            {h?.issues.length ? (
+              <ul>
+                {h.issues.slice(0, 4).map((i) => (
+                  <li key={i.id} className={i.bad ? st.worse : ""}>
+                    <Icon name="warn" />
+                    <span>{i.text}</span>
+                    <Link className="btn sm" to={i.to}>{i.label}</Link>
+                  </li>
+                ))}
+              </ul>
             ) : (
-              <table className="t">
-                <thead>
-                  <tr>
-                    <th>group</th>
-                    <th>state</th>
-                    <th className="r">members</th>
-                    <th className="r">behind</th>
-                    <th>trend</th>
+              h && <p className={st.fine}><Icon name="ok" /> Nothing needs your attention</p>
+            )}
+          </div>
+          <img src="/wind.webp" alt="" />
+        </section>
+        <section className={`box ${st.live}`}>
+          {([["Messages coming in", 0, "var(--saffron)"], ["Messages going out", 1, "var(--ink-3)"]] as const).map(([label, k, color]) => {
+            const v = recent.map((x) => (k ? x.out : x.in)[0]);
+            return (
+              <div key={label}>
+                <div>
+                  <h2>{label}</h2>
+                  {v.length ? <p><b>{short(v[v.length - 1])}</b> per second</p> : <p>Waiting for readings</p>}
+                </div>
+                {v.length > 1 && <Chart height={64} label={`${label}, the last minute and a half`} lines={[{ values: v, color }]} />}
+              </div>
+            );
+          })}
+        </section>
+        <div className={st.two}>
+          <section className="box">
+            <div className="h">
+              <h2>Busiest topics</h2>
+              <Link to="/c/$cluster/topics" params={{ cluster: c.id }}>View all</Link>
+            </div>
+            <table className="t">
+              <thead><tr><th>Topic</th><th className="r">Messages</th><th className="r">Per second</th></tr></thead>
+              <tbody>
+                {busy.map((t) => (
+                  <tr key={t.name}>
+                    <td className="trunc"><Link to="/c/$cluster/topics/$topic" params={{ cluster: c.id, topic: t.name }}>{t.name}</Link></td>
+                    <td className="n">{int(t.messages)}</td>
+                    <td className="n">{short(rates[t.name] ?? 0)}</td>
                   </tr>
-                </thead>
+                ))}
+              </tbody>
+            </table>
+            {tl && !busy.length && <div className="empty">No topics yet.</div>}
+          </section>
+          <section className="box">
+            <div className="h">
+              <h2>Consumer groups</h2>
+              <Link to="/c/$cluster/groups" params={{ cluster: c.id }}>View all</Link>
+            </div>
+            {gr.error ? <div className="empty">{(gr.error as Error).message}</div> : (
+              <table className="t">
+                <thead><tr><th>Group</th><th>State</th><th className="r">Messages waiting</th></tr></thead>
                 <tbody>
                   {byLag.map((g) => (
                     <tr key={g.group}>
-                      <td className="trunc">{g.group}</td>
-                      <td className="dim">{g.state.toLowerCase()}</td>
-                      <td className="n">{g.members}</td>
+                      <td className="trunc"><Link to="/c/$cluster/groups/$group" params={{ cluster: c.id, group: g.group }}>{g.group}</Link></td>
+                      <td><span className={`${st.state} ${g.members ? "" : g.lag ? "warn" : "dim"}`}>{groupState(g.state)}</span></td>
                       <td className="n">{int(g.lag)}</td>
-                      <td className={`mono small ${trends[g.group] === "growing" ? "warn" : "dim"}`}>{({ growing: "+ growing", shrinking: "− shrinking", steady: "= steady" } as const)[trends[g.group]] ?? "…"}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
-          </div>
-        </div>
-        <div className="box" style={{ marginTop: 18 }}>
-          <div className="h">
-            <span className="lbl">brokers</span>
-          </div>
-          <table className="t">
-            <thead>
-              <tr>
-                <th>id</th>
-                <th>address</th>
-                <th>rack</th>
-                <th className="r">leaders</th>
-                <th className="r">replicas</th>
-                <th className="r">stored</th>
-                <th className="r">disk free</th>
-                <th className="r">up</th>
-                <th>role</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(br.data?.brokers ?? []).map((b) => (
-                <tr key={b.id}>
-                  <td className="mono">{b.id}</td>
-                  <td className="mono small">
-                    {b.host}:{b.port}
-                  </td>
-                  <td className="dim">{b.rack ?? "–"}</td>
-                  <td className="n">{int(b.leaders)}</td>
-                  <td className="n">{int(b.replicas)}</td>
-                  <td className="n">{bytes(b.bytes)}</td>
-                  <td className="n">{b.disk_usable == null ? "–" : bytes(b.disk_usable)}</td>
-                  <td className="n">{uptime(nodeUp.get(b.id))}</td>
-                  <td className={b.fenced ? "bad" : "dim"}>{[b.controller ? "controller" : "broker", b.fenced && "fenced", b.maintenance && "maintenance"].filter(Boolean).join(" · ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            {gr.data && !byLag.length && <div className="empty">No consumer groups yet.</div>}
+          </section>
         </div>
       </div>
     </>

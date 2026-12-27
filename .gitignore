@@ -6,3 +6,9 @@
 /docs/mockups/fonts/
 /.claude/
 /.vayumq/
+
+# Secrets, never here
+.env
+*.pem
+*.key
+*.licence

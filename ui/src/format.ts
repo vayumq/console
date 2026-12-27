@@ -39,6 +39,9 @@ export function duration(ms: string | number | null | undefined): string {
   return `${n} ms`;
 }
 
+/** cleanup.policy in plain words. */
+export const cleanup = (p: string | null) => (p == null ? "–" : p.includes("compact") ? (p.includes("delete") ? "newest per key, then by age" : "keeps newest per key") : "deletes old data");
+
 export const uptime = (s: number | undefined) => (s == null ? "–" : s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`);
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
@@ -53,4 +56,26 @@ export const stamp = (t: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock(t)}`;
 };
 
+/** The time alone today, with its date otherwise. */
+export const when = (t: number) => (new Date(t).toDateString() === new Date().toDateString() ? clock(t) : stamp(t));
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${int(n)} ${n === 1 ? one : many}`;
+
+/** Kafka's group states in plain words. */
+const STATE: Record<string, string> = {
+  stable: "running",
+  empty: "stopped",
+  preparingrebalance: "rebalancing",
+  completingrebalance: "rebalancing",
+  assigning: "rebalancing",
+  reconciling: "rebalancing",
+  notready: "not ready",
+  dead: "gone",
+};
+export const groupState = (s: string) => STATE[s.toLowerCase()] ?? s.toLowerCase();
+
+/** How long ago, roughly. */
+export function ago(at: number): string {
+  const m = Math.floor((Date.now() - at) / 60_000);
+  return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
+}

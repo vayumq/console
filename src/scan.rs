@@ -18,6 +18,8 @@ use vayumq_client::kafka_protocol::records::Record;
 use crate::kafka::{Cluster, Headers, Meta, now_ms};
 use crate::mask::Masker;
 
+/// Offsets per partition looked at when a page of a compacted topic comes back short.
+const WIDE: i64 = 5_000;
 /// Partitions read at most by one scan.
 const MAX_PARTITIONS: usize = 1000;
 
@@ -167,19 +169,29 @@ pub type Post = dyn Fn(Vec<Value>) -> std::pin::Pin<Box<dyn std::future::Future<
 /// Largest key or value kept whole for the registry decoder.
 const MAX_WIRE: usize = 1 << 20;
 
-/// Keys and values in the registry wire format (magic byte 0, then a schema id) also carry
-/// their whole, unmasked bytes as `wire` (base64), so the caller can decode them with the
+/// What `record` cannot say, from the record before masking (`raw`): `masked` where a rule hid
+/// something, and for keys and values in the registry wire format (magic byte 0, then a schema
+/// id) their whole, unmasked bytes as `wire` (base64), so the caller can decode them with the
 /// Schema Registry. The caller must remove `wire` before the record leaves the server.
-fn with_wire(mut rec: Value, raw: &(Option<Bytes>, Option<Bytes>)) -> Value {
+fn with_wire(mut rec: Value, raw: &Record, shown: &Record) -> Value {
     use base64::Engine;
-    for (k, b) in [("key", &raw.0), ("value", &raw.1)] {
-        if let Some(b) = b
-            && b.len() > 5
-            && b.len() <= MAX_WIRE
-            && b[0] == 0
-            && rec[k].is_object()
-        {
+    for (k, b, s) in [
+        ("key", &raw.key, &shown.key),
+        ("value", &raw.value, &shown.value),
+    ] {
+        let Some(b) = b.as_ref().filter(|_| rec[k].is_object()) else {
+            continue;
+        };
+        if s.as_ref() != Some(b) {
+            rec[k]["masked"] = json!(true);
+        }
+        if b.len() > 5 && b.len() <= MAX_WIRE && b[0] == 0 {
             rec[k]["wire"] = json!(base64::engine::general_purpose::STANDARD.encode(b));
+        }
+    }
+    for (i, (b, s)) in raw.headers.values().zip(shown.headers.values()).enumerate() {
+        if b != s {
+            rec["headers"][i][1]["masked"] = json!(true);
         }
     }
     rec
@@ -189,8 +201,10 @@ pub struct ScanOpts {
     pub limit: usize,
     pub value_bytes: usize,
     pub budget: usize,
-    /// `from=latest`: keep the newest matches and list them newest first.
+    /// `from=latest`: list the newest first.
     pub newest_first: bool,
+    /// Read back from the end of each partition's range, not on from its start.
+    pub back: bool,
     pub filter: Filter,
 }
 
@@ -208,6 +222,7 @@ impl ScanOpts {
         let filter = Filter::from_query(q)?;
         let limit =
             num("limit")?.map_or(DEFAULT_RECORDS, |n| n.clamp(1, MAX_RECORDS as i64) as usize);
+        let newest_first = q.get("from").is_none_or(|f| f == "latest");
         Ok(ScanOpts {
             limit,
             value_bytes: num("value_bytes")?.map_or(DEFAULT_VALUE_BYTES, |n| {
@@ -216,44 +231,91 @@ impl ScanOpts {
             budget: num("scan")?.map_or(if filter.active() { DEFAULT_SCAN } else { limit }, |n| {
                 (n.max(1) as usize).clamp(limit, MAX_SCAN)
             }),
-            newest_first: q.get("from").is_none_or(|f| f == "latest"),
+            newest_first,
+            back: if q.contains_key("before") {
+                true
+            } else {
+                newest_first && !q.contains_key("after")
+            },
             filter,
         })
     }
 
-    /// Where `from=latest` starts in a partition: far enough back to find `limit` matches.
-    pub fn latest_start(&self, start: i64, end: i64, partitions: usize) -> i64 {
+    /// Where a backward read starts in a partition that ends at `end`: far enough back to find
+    /// `limit` matches, within the budget.
+    pub fn back_start(&self, start: i64, end: i64, partitions: usize) -> i64 {
         let window = if self.filter.active() {
-            (self.budget / partitions.max(1)).max(self.limit)
+            (self.budget / partitions.max(1)).max(1)
         } else {
             self.limit
         };
-        (end - window as i64).max(start)
+        end.saturating_sub(window as i64).max(start)
     }
 }
 
-/// Read each (partition, from, end) forward with `read(partition, offset)`, mask, filter and render
-/// the records. Bounded by the record budget, a time limit and the response byte cap.
+/// The offsets a page covers in one partition: everything in `from..to` was read, and what
+/// matched is on the page. The next page starts where this one ends.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Edge {
+    pub p: i32,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// Page position as the browser sends it back: `0-1204_1-998`, an offset per partition.
+fn cursor(edges: &[Edge], at: impl Fn(&Edge) -> i64) -> String {
+    let parts: Vec<String> = edges.iter().map(|e| format!("{}-{}", e.p, at(e))).collect();
+    parts.join("_")
+}
+
+fn parse_cursor(s: &str) -> Result<HashMap<i32, i64>> {
+    s.split('_')
+        .map(|x| {
+            let (p, o) = x.split_once('-')?;
+            Some((p.parse().ok()?, o.parse().ok()?))
+        })
+        .collect::<Option<_>>()
+        .context("before and after must be positions from an earlier page, such as 0-1204_1-998")
+}
+
+/// Read each (partition, from, end) with `read(partition, offset)`, mask, filter and render the
+/// records. Bounded by the record budget, a time limit and the response byte cap. Partitions
+/// are merged by time but each stays in offset order, so a page never skips a record.
 pub async fn scan<'r>(
     topic: &str,
-    starts: Vec<(i32, i64, i64)>,
+    ranges: &[(i32, i64, i64)],
     o: &ScanOpts,
     mask: &Masker,
     mut read: impl FnMut(i32, i64) -> ReadFut<'r>,
-) -> Result<Value> {
+) -> Result<(Value, Vec<Edge>)> {
     let deadline = Instant::now() + SCAN_TIME;
-    let (mut out, mut bytes, mut scanned, mut stopped) = (Vec::new(), 0usize, 0usize, None::<&str>);
-    let mut next = serde_json::Map::new();
-    // Unfiltered, each partition reads at most `limit` records: let every partition have its turn.
-    let budget = if o.filter.active() {
-        o.budget
-    } else {
-        o.limit * starts.len().max(1)
+    let (mut scanned, mut stopped, mut truncated) = (0usize, None::<&str>, false);
+    // Every partition gets its share of the page's bytes and of the budget, which only a filter
+    // needs: without one the ranges and `limit` already bound the read.
+    let share = MAX_BYTES / ranges.len().max(1);
+    let budget = match o.filter.active() {
+        true => (o.budget / ranges.len().max(1)).max(1),
+        false => usize::MAX,
     };
-    for (p, mut pos, end) in starts {
-        let mut got: VecDeque<(Value, usize)> = VecDeque::new();
-        'part: while pos < end && (o.newest_first || got.len() < o.limit) {
-            if scanned >= budget {
+    let mut edges: Vec<Edge> = ranges
+        .iter()
+        .map(|&(p, from, end)| {
+            let at = if o.back { end } else { from };
+            Edge {
+                p,
+                from: at,
+                to: at,
+            }
+        })
+        .collect();
+    let mut found: Vec<VecDeque<(Value, usize)>> = vec![VecDeque::new(); ranges.len()];
+    for (&(p, from, end), (edge, got)) in ranges.iter().zip(edges.iter_mut().zip(&mut found)) {
+        if stopped == Some("time") {
+            break;
+        }
+        let (mut pos, mut lower, mut bytes, mut looked) = (from, from, 0usize, 0usize);
+        'part: while pos < end && (o.back || got.len() < o.limit) {
+            if looked >= budget {
                 stopped.get_or_insert("budget");
                 break;
             }
@@ -263,59 +325,87 @@ pub async fn scan<'r>(
             }
             let recs = read(p, pos).await?;
             if recs.is_empty() {
-                break;
+                pos = end;
             }
             for r in recs {
                 if r.offset < pos {
                     continue;
                 }
-                if r.offset >= end || scanned >= budget || (!o.newest_first && got.len() >= o.limit)
-                {
+                if r.offset >= end {
+                    pos = end;
                     break 'part;
                 }
+                if looked >= budget || (!o.back && got.len() >= o.limit) {
+                    // Back to the loop's own checks, which say why.
+                    continue 'part;
+                }
                 pos = r.offset + 1;
+                looked += 1;
                 scanned += 1;
-                let raw = (r.key.clone(), r.value.clone());
-                let r = mask.apply(topic, r);
-                if !o.filter.matches(&r) {
+                let shown = mask.apply(topic, r.clone());
+                if !o.filter.matches(&shown) {
                     continue;
                 }
-                let rec = with_wire(record(p, &r, o.value_bytes), &raw);
+                let rec = with_wire(record(p, &shown, o.value_bytes), &r, &shown);
                 let size = rec.to_string().len();
                 got.push_back((rec, size));
                 bytes += size;
-                if o.newest_first && got.len() > o.limit {
-                    bytes -= got.pop_front().map_or(0, |g| g.1);
-                }
-                if bytes > MAX_BYTES {
-                    stopped = Some("bytes");
+                if !o.back && bytes > share {
+                    truncated = true;
                     break 'part;
+                }
+                while o.back && got.len() > 1 && (got.len() > o.limit || bytes > share) {
+                    truncated |= got.len() <= o.limit;
+                    if let Some((old, size)) = got.pop_front() {
+                        bytes -= size;
+                        lower = offset(&old) + 1;
+                    }
                 }
             }
         }
-        next.insert(p.to_string(), json!(pos));
-        out.extend(got.into_iter().map(|g| g.0));
-        if stopped == Some("bytes") || stopped == Some("time") {
+        // Stopped before `end`, a backward read still covers up to it: `stopped` tells.
+        *edge = Edge {
+            p,
+            from: lower,
+            to: if o.back { end } else { pos },
+        };
+    }
+    let mut out = vec![];
+    while out.len() < o.limit {
+        let heads = found.iter().enumerate().filter_map(|(i, g)| {
+            let (r, _) = if o.back { g.back() } else { g.front() }?;
+            Some(((r["timestamp"].as_i64(), offset(r), edges[i].p), i))
+        });
+        let Some((_, i)) = (if o.back { heads.max() } else { heads.min() }) else {
             break;
+        };
+        let next = if o.back {
+            found[i].pop_back()
+        } else {
+            found[i].pop_front()
+        };
+        out.extend(next.map(|x| x.0));
+    }
+    // What did not fit on the page belongs to the next one.
+    for (g, e) in found.iter().zip(&mut edges) {
+        match (g.back(), g.front()) {
+            (Some((r, _)), _) if o.back => e.from = offset(r) + 1,
+            (_, Some((r, _))) if !o.back => e.to = offset(r),
+            _ => {}
         }
     }
-    let key = |r: &Value| {
-        (
-            r["timestamp"].as_i64(),
-            r["offset"].as_i64(),
-            r["partition"].as_i64(),
-        )
-    };
-    if o.newest_first {
-        out.sort_by_key(|r| std::cmp::Reverse(key(r)));
-    } else {
-        out.sort_by_key(key);
+    if o.newest_first != o.back {
+        out.reverse();
     }
-    out.truncate(o.limit);
-    Ok(
-        json!({"topic": topic, "count": out.len(), "records": out, "next": next, "truncated": stopped == Some("bytes"),
+    Ok((
+        json!({"topic": topic, "count": out.len(), "records": out, "truncated": truncated,
               "max_bytes": MAX_BYTES, "scanned": scanned, "stopped": stopped, "filtered": o.filter.active()}),
-    )
+        edges,
+    ))
+}
+
+fn offset(r: &Value) -> i64 {
+    r["offset"].as_i64().unwrap_or(0)
 }
 
 /// One record as JSON: text when UTF-8, else base64; cut at `max` bytes with the full size kept.
@@ -411,13 +501,12 @@ pub async fn tail(
                 }
                 *at = r.offset + 1;
                 read_any = true;
-                let raw = (r.key.clone(), r.value.clone());
-                let r = v.mask.apply(v.topic, r);
-                if !v.filter.matches(&r) {
+                let shown = v.mask.apply(v.topic, r.clone());
+                if !v.filter.matches(&shown) {
                     continue;
                 }
                 if batch.len() < TAIL_BATCH {
-                    batch.push(with_wire(record(*p, &r, v.value_bytes), &raw))
+                    batch.push(with_wire(record(*p, &shown, v.value_bytes), &r, &shown))
                 } else {
                     skipped += 1
                 }
@@ -502,17 +591,26 @@ pub fn pick_partition(v: &Value, key: Option<&Bytes>, n: i32) -> Result<i32> {
 // ---------------------------------------------------------------------------
 // Reading a topic from the cluster
 
+/// Where to read: the range to scan and where the log starts and ends, per partition.
+struct Range {
+    p: i32,
+    from: i64,
+    to: i64,
+    start: i64,
+    end: i64,
+}
+
 async fn positions(
     c: &Cluster,
     m: &Meta,
     topic: &str,
     q: &HashMap<String, String>,
     o: &ScanOpts,
-) -> Result<Vec<(i32, i64, i64)>> {
+) -> Result<Vec<Range>> {
     let t = m
         .topic(topic)
         .with_context(|| format!("no topic {topic}"))?;
-    let parts: Vec<i32> = match q.get("partition").filter(|s| !s.is_empty()) {
+    let mut parts: Vec<i32> = match q.get("partition").filter(|s| !s.is_empty()) {
         Some(p) => {
             let p: i32 = p.parse().context("partition must be a number")?;
             if !t.parts.iter().any(|x| x.p == p) {
@@ -527,6 +625,15 @@ async fn positions(
     };
     let tps: Vec<(String, i32)> = parts.iter().map(|p| (topic.to_string(), *p)).collect();
     let (starts, ends) = (c.offsets(m, &tps, -2).await, c.offsets(m, &tps, -1).await);
+    let all = parts.len();
+    // The rest can still be read. `messages` says which are missing.
+    parts.retain(|p| {
+        let k = (topic.to_string(), *p);
+        starts.contains_key(&k) && ends.contains_key(&k)
+    });
+    if parts.is_empty() && all > 0 {
+        bail!("No broker answers for these messages right now. Try again in a moment.");
+    }
     let at = q
         .get("at")
         .filter(|s| !s.is_empty())
@@ -534,19 +641,31 @@ async fn positions(
         .transpose()
         .context("at must be a number")?;
     let from = q.get("from").map_or("latest", String::as_str);
+    let page = |k: &str| q.get(k).map(|s| parse_cursor(s)).transpose();
+    let (before, after) = (page("before")?, page("after")?);
+    if before.is_some() && after.is_some() {
+        bail!("give only one of before and after");
+    }
     let by_time = match (from, at) {
-        ("time", Some(ts)) => c.offsets(m, &tps, ts).await,
+        ("time", Some(ts)) if before.is_none() && after.is_none() => c.offsets(m, &tps, ts).await,
         _ => HashMap::new(),
     };
     parts
         .iter()
         .map(|p| {
             let k = (topic.to_string(), *p);
-            let (s, e) = (
-                starts.get(&k).copied().unwrap_or(0),
-                ends.get(&k).copied().unwrap_or(0),
-            );
+            let (s, e) = (starts[&k], ends[&k]);
+            let e = e.max(s);
+            let to = match &before {
+                Some(b) => b.get(p).map_or(e, |o| (*o).clamp(s, e)),
+                None => e,
+            };
             let pos = match (from, at) {
+                _ if o.back => o.back_start(s, to, parts.len()),
+                _ if after.is_some() => after
+                    .as_ref()
+                    .and_then(|a| a.get(p))
+                    .map_or(s, |o| (*o).clamp(s, e)),
                 ("earliest", _) => s,
                 ("offset", Some(o)) => o.clamp(s, e),
                 ("time", Some(_)) => by_time
@@ -555,15 +674,20 @@ async fn positions(
                     .filter(|o| *o >= 0)
                     .unwrap_or(e)
                     .clamp(s, e),
-                ("latest", _) => o.latest_start(s, e, parts.len()),
                 _ => bail!("from must be latest, earliest, offset (with at) or time (with at)"),
             };
-            Ok((*p, pos, e))
+            Ok(Range {
+                p: *p,
+                from: pos,
+                to,
+                start: s,
+                end: e,
+            })
         })
         .collect()
 }
 
-/// One page of messages (GET /topics/{t}/messages).
+/// One page of messages (GET /topics/{t}/messages), with the positions of the pages around it.
 pub async fn messages(
     c: &Cluster,
     topic: &str,
@@ -572,11 +696,47 @@ pub async fn messages(
 ) -> Result<Value> {
     let m = c.meta().await?;
     let o = ScanOpts::from_query(q)?;
-    let starts = positions(c, &m, topic, q, &o).await?;
-    scan(topic, starts, &o, mask, |p, at| {
-        Box::pin(c.read(&m, topic, p, at))
-    })
-    .await
+    let mut wide = false;
+    loop {
+        let mut ranges = positions(c, &m, topic, q, &o).await?;
+        if wide {
+            for r in &mut ranges {
+                r.from = r.to.saturating_sub(WIDE).max(r.start);
+            }
+        }
+        let scans: Vec<(i32, i64, i64)> = ranges.iter().map(|r| (r.p, r.from, r.to)).collect();
+        let read = |p, at| -> ReadFut<'_> { Box::pin(c.read(&m, topic, p, at)) };
+        let (mut v, edges) = scan(topic, &scans, &o, mask, read).await?;
+        let older = edges.iter().zip(&ranges).any(|(e, r)| e.from > r.start);
+        let newer = edges.iter().zip(&ranges).any(|(e, r)| e.to < r.end);
+        // Compaction leaves gaps: the last 50 offsets can hold 3 records. Look further back once.
+        let few = v["count"].as_u64().unwrap_or(0) < o.limit as u64 && v["truncated"] == false;
+        if o.back && few && older && !wide && !o.filter.active() {
+            wide = true;
+            continue;
+        }
+        let asked = q.get("partition").filter(|p| !p.is_empty()).is_none();
+        let away = m
+            .topic(topic)
+            .into_iter()
+            .flat_map(|t| &t.parts)
+            .map(|x| x.p)
+            .take(MAX_PARTITIONS);
+        v["away"] = away
+            .filter(|p| asked && !ranges.iter().any(|r| r.p == *p))
+            .collect();
+        v["older"] = if older {
+            json!(cursor(&edges, |e| e.from))
+        } else {
+            Value::Null
+        };
+        v["newer"] = if newer {
+            json!(cursor(&edges, |e| e.to))
+        } else {
+            Value::Null
+        };
+        return Ok(v);
+    }
 }
 
 /// Live tail: new records from now on, pushed as they arrive.
@@ -590,13 +750,15 @@ pub async fn tail_topic(
 ) -> Result<()> {
     let m = c.meta().await?;
     let mut q2 = q.clone();
+    q2.remove("before");
+    q2.remove("after");
     q2.insert("from".into(), "latest".into());
     q2.insert("limit".into(), "1".into());
     let o = ScanOpts::from_query(&q2)?;
     let pos: Vec<(i32, i64)> = positions(&c, &m, &topic, &q2, &o)
         .await?
         .into_iter()
-        .map(|(p, _, e)| (p, e))
+        .map(|r| (r.p, r.end))
         .collect();
     let f = Filter::from_query(&q)?;
     let (me, t) = (c.clone(), topic.clone());
@@ -652,9 +814,20 @@ const H_AT: &str = "vayu-deliver-at";
 const H_AFTER: &str = "vayu-deliver-after";
 
 /// Produce one message from the console's form; `deliver_at` (epoch ms or ISO-8601) or
-/// `deliver_after_ms` schedules it on VayuMQ.
-pub async fn produce(c: &Cluster, topic: &str, v: &Value) -> Result<Value> {
+/// `deliver_after_ms` schedules it on VayuMQ. `encoded`: the key and value already encoded with
+/// a schema, in place of their text.
+pub async fn produce(
+    c: &Cluster,
+    topic: &str,
+    v: &Value,
+    encoded: [Option<Bytes>; 2],
+) -> Result<Value> {
     let (key, value, mut headers) = produce_parts(v)?;
+    let [k, val] = encoded;
+    if val.is_some() && value.is_none() {
+        bail!("a tombstone has no value to encode: choose one");
+    }
+    let (key, value) = (k.or(key), val.or(value));
     let text = |x: &Value| x.as_str().map_or_else(|| x.to_string(), String::from);
     let when = match (&v["deliver_at"], &v["deliver_after_ms"]) {
         (Value::Null, Value::Null) => None,
@@ -755,22 +928,16 @@ mod tests {
         let log: Vec<Record> = (0..10)
             .map(|i| rec(i, "k", if i % 3 == 0 { "hit" } else { "miss" }))
             .collect();
-        let start = o.latest_start(0, 10, 1);
-        let v = scan(
-            "t",
-            vec![(0, start, 10)],
-            &o,
-            &Masker::default(),
-            |_, at| {
-                let v: Vec<Record> = log
-                    .iter()
-                    .filter(|r| r.offset >= at)
-                    .take(4)
-                    .cloned()
-                    .collect();
-                Box::pin(async move { Ok(v) })
-            },
-        )
+        let start = o.back_start(0, 10, 1);
+        let (v, edges) = scan("t", &[(0, start, 10)], &o, &Masker::default(), |_, at| {
+            let v: Vec<Record> = log
+                .iter()
+                .filter(|r| r.offset >= at)
+                .take(4)
+                .cloned()
+                .collect();
+            Box::pin(async move { Ok(v) })
+        })
         .await
         .unwrap();
         let offs: Vec<i64> = v["records"]
@@ -781,11 +948,11 @@ mod tests {
             .collect();
         assert_eq!(offs, vec![9, 6]);
         assert_eq!(v["scanned"], 10);
-        assert_eq!(v["next"]["0"], 10);
+        assert_eq!((edges[0].from, edges[0].to), (4, 10)); // 3 and 0 are left for "older"
         // Oldest first stops after `limit` matches.
         let o = ScanOpts::from_query(&q(&[("limit", "2"), ("q", "hit"), ("from", "earliest")]))
             .unwrap();
-        let v = scan("t", vec![(0, 0, 10)], &o, &Masker::default(), |_, at| {
+        let (v, edges) = scan("t", &[(0, 0, 10)], &o, &Masker::default(), |_, at| {
             let v: Vec<Record> = log
                 .iter()
                 .filter(|r| r.offset >= at)
@@ -803,7 +970,7 @@ mod tests {
             .map(|r| r["offset"].as_i64().unwrap())
             .collect();
         assert_eq!(offs, vec![0, 3]);
-        assert_eq!(v["next"]["0"], 4);
+        assert_eq!(edges[0].to, 4);
     }
 
     #[tokio::test]
@@ -811,8 +978,8 @@ mod tests {
         // Unfiltered: the newest page comes from all partitions, not the first one only.
         let o = ScanOpts::from_query(&q(&[("limit", "2")])).unwrap();
         let log: Vec<Record> = (0..10).map(|i| rec(i, "k", "v")).collect();
-        let starts = (0..3).map(|p| (p, o.latest_start(0, 10, 3), 10)).collect();
-        let v = scan("t", starts, &o, &Masker::default(), |p, at| {
+        let starts: Vec<_> = (0..3).map(|p| (p, o.back_start(0, 10, 3), 10)).collect();
+        let (v, _) = scan("t", &starts, &o, &Masker::default(), |p, at| {
             let v: Vec<Record> = log
                 .iter()
                 .filter(|r| r.offset >= at)
@@ -839,6 +1006,127 @@ mod tests {
         assert_eq!(got, vec![(2, 9), (1, 9)]);
         assert_eq!(v["scanned"], 6);
         assert_eq!(v["stopped"], Value::Null);
+    }
+
+    /// Pages through three uneven partitions with gaps and mixed-up timestamps, both ways:
+    /// every record once, and going back from a page gives the page before it.
+    #[tokio::test]
+    async fn pages_neither_skip_nor_repeat() {
+        let log = |p: i32| -> Vec<Record> {
+            (0..[40, 7, 90][p as usize])
+                .filter(|i| p != 2 || i % 5 < 2) // compacted
+                .map(|i| Record {
+                    timestamp: 1000 + (i * 37 + p as i64) % 50,
+                    ..rec(i, "k", if i % 4 == 0 { "hit" } else { "miss" })
+                })
+                .collect()
+        };
+        let ends = [40, 7, 90];
+        let read = |p: i32, at: i64| -> ReadFut<'static> {
+            let v: Vec<Record> = log(p)
+                .into_iter()
+                .filter(|r| r.offset >= at)
+                .take(6)
+                .collect();
+            Box::pin(async move { Ok(v) })
+        };
+        let key = |v: &Value| -> Vec<(i64, i64)> {
+            let r = v["records"].as_array().unwrap();
+            r.iter()
+                .map(|r| (r["partition"].as_i64().unwrap(), offset(r)))
+                .collect()
+        };
+        for filter in ["", "hit"] {
+            let mut all: Vec<(i64, i64)> = (0..3)
+                .flat_map(|p| log(p).into_iter().map(move |r| (p as i64, r)))
+                .filter(|(_, r)| filter.is_empty() || r.offset % 4 == 0)
+                .map(|(p, r)| (p, r.offset))
+                .collect();
+            all.sort_unstable();
+            for from in ["latest", "earliest"] {
+                let o = ScanOpts::from_query(&q(&[("limit", "9"), ("from", from), ("q", filter)]));
+                let mut o = o.unwrap();
+                o.budget = 30;
+                let mut at: Vec<i64> = if o.back { ends.to_vec() } else { vec![0; 3] };
+                let mut seen: Vec<Vec<(i64, i64)>> = vec![];
+                for _ in 0..200 {
+                    let ranges: Vec<_> = (0..3)
+                        .map(|i| match o.back {
+                            true => (i as i32, o.back_start(0, at[i], 3), at[i]),
+                            false => (i as i32, at[i], ends[i]),
+                        })
+                        .collect();
+                    let (v, e) = scan("t", &ranges, &o, &Masker::default(), read)
+                        .await
+                        .unwrap();
+                    seen.push(key(&v));
+                    at = e
+                        .iter()
+                        .map(|e| if o.back { e.from } else { e.to })
+                        .collect();
+                    if at == if o.back { vec![0; 3] } else { ends.to_vec() } {
+                        break;
+                    }
+                }
+                let mut got: Vec<_> = seen.iter().flatten().copied().collect();
+                assert_eq!(got.len(), all.len(), "{from} {filter}");
+                got.sort_unstable();
+                assert_eq!(got, all, "{from} {filter}");
+            }
+        }
+        // Newest first, one page on and back again: the same records in the same order.
+        let mut o = ScanOpts::from_query(&q(&[("limit", "9")])).unwrap();
+        let first: Vec<_> = (0..3).map(|p| (p, 0, ends[p as usize])).collect();
+        let (one, e1) = scan("t", &first, &o, &Masker::default(), read)
+            .await
+            .unwrap();
+        let second: Vec<_> = e1.iter().map(|e| (e.p, 0, e.from)).collect();
+        let (_, e2) = scan("t", &second, &o, &Masker::default(), read)
+            .await
+            .unwrap();
+        o.back = false;
+        let back: Vec<_> = e2.iter().map(|e| (e.p, e.to, ends[e.p as usize])).collect();
+        let (again, _) = scan("t", &back, &o, &Masker::default(), read)
+            .await
+            .unwrap();
+        assert_eq!(key(&again).len(), key(&one).len());
+        assert!(key(&again)[0].1 >= key(&again)[8].1 || key(&again)[0].0 != key(&again)[8].0);
+    }
+
+    #[test]
+    fn cursors() {
+        let e = [
+            Edge {
+                p: 0,
+                from: 5,
+                to: 9,
+            },
+            Edge {
+                p: 12,
+                from: 0,
+                to: 3,
+            },
+        ];
+        assert_eq!(cursor(&e, |e| e.to), "0-9_12-3");
+        assert_eq!(parse_cursor("0-9_12-3").unwrap()[&12], 3);
+        for bad in ["", "x", "0-", "0-9_", "0--1x"] {
+            assert!(parse_cursor(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn masked_parts_are_marked() {
+        let (raw, mut shown) = (rec(1, "k", "secret"), rec(1, "k", "secret"));
+        assert_eq!(
+            with_wire(record(0, &shown, 99), &raw, &shown)["value"]["masked"],
+            Value::Null
+        );
+        shown.value = Some(Bytes::from("x"));
+        let v = with_wire(record(0, &shown, 99), &raw, &shown);
+        assert_eq!(
+            (&v["value"]["masked"], &v["key"]["masked"]),
+            (&json!(true), &Value::Null)
+        );
     }
 
     #[test]

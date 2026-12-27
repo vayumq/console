@@ -1,4 +1,4 @@
-# VayuMQ console: `docker build -t vayu-console .` (see CONTRIBUTING.md for the client crates)
+# VayuMQ console: `docker build -t vayu-console .`
 FROM node:24-slim AS ui
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
@@ -9,9 +9,6 @@ RUN npm run build
 FROM rust:1-slim-trixie AS build
 ARG CARGO_BUILD_JOBS
 WORKDIR /src
-# Until vayumq-client is on crates.io: its crates, copied into .vayumq/crates before the build.
-COPY .vayumq/crates /vayumq/crates
-RUN mkdir .cargo && printf '[patch.crates-io]\nvayumq-client = { path = "/vayumq/crates/vayumq-client" }\n' > .cargo/config.toml
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY --from=ui /ui/dist ui/dist

@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+
+.cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+/* the licence itself: dark in both themes */
+.card { padding: 28px 30px 26px; border: 1px solid var(--card-edge); border-radius: var(--r); background: var(--code); color: var(--code-ink); }
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.card h2 { min-width: 0; font-size: 30px; font-weight: 600; letter-spacing: -.012em; line-height: 1.2; overflow-wrap: anywhere; }
+.top > span { flex: none; margin-top: 6px; }
+.card p { margin: 6px 0 34px; font-size: 16px; }
+.card dt { color: var(--code-dim); }
+.head { padding: 24px 24px 18px; }
+.head h2 { font-size: 24px; font-weight: 600; letter-spacing: -.012em; }
+.head p { margin-top: 8px; overflow-wrap: anywhere; }
+.file { padding: 0 24px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
+.file b { font-weight: 510; color: var(--ink-2); }
+.offer { display: grid; grid-template-columns: 340px minmax(0, 1fr); align-items: center; gap: 20px; padding: 32px 36px 28px 20px; background: var(--card); }
+.offer > img { width: 100%; height: 250px; }
+.offer h2 { margin-bottom: 8px; font-size: 24px; font-weight: 580; letter-spacing: -.012em; }
+@media (max-width: 1100px) { .offer { grid-template-columns: 220px minmax(0, 1fr); } }
+@media (max-width: 700px) { .offer { grid-template-columns: minmax(0, 1fr); padding: 20px; } .offer > img { height: 170px; } }
+.covers { list-style: none; padding: 0; }
+.covers li { display: flex; gap: 13px; padding: 14px 0; }
+.covers li + li { border-top: 1px solid var(--rule-2); }
+.cols .covers { padding: 0 24px 8px; }
+.covers p { margin-top: 2px; color: var(--ink-3); }
+.add { padding-top: 0; }
+.add textarea { min-height: 110px; word-break: break-all; }
+.add .pick { position: relative; display: inline-flex; color: var(--ink); font-size: 14.5px; font-weight: 540; }
+.pick input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.pick:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.steps { counter-reset: step; list-style: none; margin-top: 16px; padding: 0; }
+.steps li { counter-increment: step; position: relative; padding: 0 0 16px 40px; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--main); color: var(--on-main); font-size: 14px; font-weight: 600; }
+.steps li p { margin-top: 2px; color: var(--ink-3); }
+.wide .covers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); column-gap: 40px; padding: 0 24px 8px; }
+.wide .covers li + li { border: 0; }

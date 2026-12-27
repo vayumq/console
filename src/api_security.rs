@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Cubiconix Technologies Private Limited
 
-//! Security: ACLs, SCRAM users, client quotas (read-only). The broker's own ACLs decide whether
+//! Security: ACLs, SCRAM users, client quotas. The broker's own ACLs decide whether
 //! the session's user may list or change them.
 
 use std::collections::HashMap;
@@ -12,49 +12,73 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
+use crate::kafka::access::{MAX_RULES, QuotaChange, Rule};
 use crate::kafka::ops;
 use crate::web::{ApiError, App, bad};
 
 type Res = Result<Json<Value>, ApiError>;
 type St = State<Arc<App>>;
 
+/// Every access rule. `me` is the principal this session acts as on the cluster (null: no login).
 pub async fn acls(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    let mut v = cx.kafka.security().await?;
-    v.as_object_mut().map(|o| o.remove("users"));
+    let mut v = cx.kafka.acls().await?;
+    v["me"] = json!(cx.creds.as_ref().map(|(u, _)| format!("User:{u}")));
     Ok(Json(v))
 }
 
-/// One binding: `{resource_type, name, pattern, principal, host, operation, permission}`.
-pub async fn create_acl(
-    State(app): St,
-    headers: HeaderMap,
-    Path(c): Path<String>,
-    Json(v): Json<Value>,
-) -> Res {
-    let cx = app.ctx(&headers, &c)?;
-    let a = ops::acl_spec(&v).map_err(|e| bad(e.to_string()))?;
-    cx.write("acl.create", &a.principal)?;
-    Ok(Json(cx.kafka.create_acl(&v).await?))
+/// One rule, or `{"rules": [...]}`.
+fn rules(v: &Value) -> Result<Vec<Rule>, ApiError> {
+    let list = match v["rules"].as_array() {
+        Some(l) => l.as_slice(),
+        None => std::slice::from_ref(v),
+    };
+    if list.is_empty() || list.len() > MAX_RULES {
+        return Err(bad(format!("send 1 to {MAX_RULES} rules")));
+    }
+    list.iter()
+        .map(|r| Rule::parse(r).map_err(|e| bad(e.to_string())))
+        .collect()
 }
 
-/// Deletes exactly the binding sent (no wildcards).
-pub async fn delete_acl(
+/// `{resource_type, name, pattern, principal, host, operation, permission}`, or many of them as
+/// `{"rules": [...]}`. All are checked first; the answer has one result per rule.
+pub async fn create_acls(
     State(app): St,
     headers: HeaderMap,
     Path(c): Path<String>,
     Json(v): Json<Value>,
 ) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    let a = ops::acl_spec(&v).map_err(|e| bad(e.to_string()))?;
-    cx.write("acl.delete", &a.principal)?;
-    Ok(Json(cx.kafka.delete_acl(&v).await?))
+    let rules = rules(&v)?;
+    for (i, r) in rules.iter().enumerate() {
+        r.check_new()
+            .map_err(|e| bad(format!("rule {}: {e}. Nothing was created.", i + 1)))?;
+    }
+    for r in &rules {
+        cx.write("acl.create", &r.describe())?;
+    }
+    Ok(Json(cx.kafka.create_acls(&rules).await?))
+}
+
+/// Deletes exactly the rules sent (no wildcards), in the same two shapes.
+pub async fn delete_acls(
+    State(app): St,
+    headers: HeaderMap,
+    Path(c): Path<String>,
+    Json(v): Json<Value>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    let rules = rules(&v)?;
+    for r in &rules {
+        cx.write("acl.delete", &r.describe())?;
+    }
+    Ok(Json(cx.kafka.delete_acls(&rules).await?))
 }
 
 pub async fn users(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Res {
     let cx = app.ctx(&headers, &c)?;
-    let v = cx.kafka.security().await?;
-    Ok(Json(json!({"users": v["users"]})))
+    Ok(Json(cx.kafka.users().await?))
 }
 
 /// `{name, mechanism, password}`: create the user or change their password.
@@ -94,4 +118,36 @@ pub async fn delete_user(
 pub async fn quotas(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Res {
     let cx = app.ctx(&headers, &c)?;
     Ok(Json(cx.kafka.quotas().await?))
+}
+
+/// `{entity, set, remove}` (see `QuotaChange`). The broker checks it first, so a change it would
+/// refuse changes nothing.
+pub async fn alter_quota(
+    State(app): St,
+    headers: HeaderMap,
+    Path(c): Path<String>,
+    Json(v): Json<Value>,
+) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    let q = QuotaChange::parse(&v).map_err(|e| bad(e.to_string()))?;
+    cx.write(q.action(), &q.describe())?;
+    if let Err(e) = cx.kafka.check_quota(&q).await? {
+        let status = if e.contains("AUTHORIZATION_FAILED") {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        return Err(ApiError(
+            status,
+            format!("the broker refused this quota, nothing changed: {e}"),
+        ));
+    }
+    Ok(Json(cx.kafka.alter_quota(&q).await?))
+}
+
+/// The kinds of quota this broker accepts, for the form.
+pub async fn quota_options(State(app): St, headers: HeaderMap, Path(c): Path<String>) -> Res {
+    let cx = app.ctx(&headers, &c)?;
+    cx.may("quota.set")?;
+    Ok(Json(cx.kafka.quota_options().await?))
 }

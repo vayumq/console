@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Cubiconix Technologies Private Limited
+{{- if .Values.storage.size }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-vayu-console
+  labels: { app.kubernetes.io/name: vayu-console, app.kubernetes.io/instance: {{ .Release.Name }} }
+  # Removing the release must not remove the licence and the record of activity.
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.storage.size }} } }
+{{- end }}

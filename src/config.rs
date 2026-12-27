@@ -86,6 +86,14 @@ pub struct Args {
     /// Schema Registry URL
     #[arg(long, env = "VAYU_CONSOLE_REGISTRY", help_heading = "Cluster")]
     pub registry: Option<String>,
+    /// Kafka Connect REST URL, shown read-only. Logins, several workers and changes: [[cluster.connect]] in --config
+    #[arg(
+        long,
+        env = "VAYU_CONSOLE_CONNECT",
+        value_name = "URL",
+        help_heading = "Cluster"
+    )]
+    pub connect: Option<String>,
     /// VayuMQ admin ports (vayu start --admin), comma-separated URLs
     #[arg(
         long,
@@ -127,9 +135,81 @@ pub struct ClusterCfg {
     pub password_file: Option<String>,
     pub registry: Option<String>,
     #[serde(default)]
+    pub connect: Vec<ConnectCfg>,
+    #[serde(default)]
     pub admin: Vec<String>,
     #[serde(default)]
     pub writes: bool,
+}
+
+/// One Kafka Connect cluster: the REST URL of a worker (or of a load balancer in front of them).
+#[derive(Deserialize, Default, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectCfg {
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// HTTP Basic login of the console itself: Connect does not know the console's users.
+    pub username: Option<String>,
+    pub password_env: Option<String>,
+    pub password_file: Option<String>,
+    /// Allow changes here. The cluster's `writes` is needed too.
+    #[serde(default)]
+    pub writes: bool,
+}
+
+impl ConnectCfg {
+    fn check(&mut self) -> Result<()> {
+        if self.name.trim().is_empty() {
+            bail!("a [[cluster.connect]] entry needs a name");
+        }
+        let u = reqwest::Url::parse(&self.url)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host());
+        let Some(u) = u else {
+            bail!(
+                "connect {}: url must be http://HOST:PORT or https://HOST:PORT",
+                self.name
+            );
+        };
+        // The URL is shown in error messages, so it must not carry a password.
+        if !u.username().is_empty() || u.password().is_some() {
+            bail!(
+                "connect {}: take the login out of the url and set username with password_env or password_file",
+                self.name
+            );
+        }
+        if u.query().is_some() || u.fragment().is_some() {
+            bail!("connect {}: the url must not have a ? or # part", self.name);
+        }
+        self.url = self.url.trim_end_matches('/').to_string();
+        if self.username.is_some() && self.password().is_none() {
+            bail!(
+                "connect {}: the username needs password_env or password_file",
+                self.name
+            );
+        }
+        if self.username.is_none() && (self.password_env.is_some() || self.password_file.is_some())
+        {
+            bail!("connect {}: a password needs a username", self.name);
+        }
+        Ok(())
+    }
+
+    pub fn password(&self) -> Option<String> {
+        secret(&self.password_env, &self.password_file)
+    }
+}
+
+/// A password from an environment variable or a file.
+fn secret(env: &Option<String>, file: &Option<String>) -> Option<String> {
+    if let Some(v) = env {
+        return std::env::var(v).ok();
+    }
+    std::fs::read_to_string(file.as_ref()?)
+        .ok()
+        .map(|s| s.trim_end_matches(['\n', '\r']).to_string())
 }
 
 impl ClusterCfg {
@@ -169,18 +249,19 @@ impl ClusterCfg {
         if self.ca.is_some() || self.cert.is_some() {
             self.tls = true;
         }
+        let mut taken = vec![];
+        for k in &mut self.connect {
+            k.check()
+                .with_context(|| format!("cluster {}", self.name))?;
+            k.id = slug(&k.name, &taken);
+            taken.push(k.id.clone());
+        }
         Ok(())
     }
 
     /// The service account's password.
     pub fn password(&self) -> Option<String> {
-        if let Some(v) = &self.password_env {
-            return std::env::var(v).ok();
-        }
-        let f = self.password_file.as_ref()?;
-        std::fs::read_to_string(f)
-            .ok()
-            .map(|s| s.trim_end_matches(['\n', '\r']).to_string())
+        secret(&self.password_env, &self.password_file)
     }
 
     /// TLS client settings for brokers, registry and admin ports.
@@ -242,6 +323,15 @@ impl Config {
                 username: a.username.clone(),
                 password_env: a.password_env.clone(),
                 registry: a.registry.clone(),
+                connect: a
+                    .connect
+                    .iter()
+                    .map(|url| ConnectCfg {
+                        name: "connect".into(),
+                        url: url.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
                 admin: a.admin.clone(),
                 ..Default::default()
             });
@@ -358,5 +448,36 @@ mod tests {
             slug("Prod Mumbai!", &["prod-mumbai".into()]),
             "prod-mumbai-2"
         );
+    }
+
+    #[test]
+    fn connect_entries() {
+        let c = Config::load(args(&["--connect", "http://c:8083/"])).unwrap();
+        let k = &c.clusters[0].connect[0];
+        assert_eq!(
+            (k.id.as_str(), k.url.as_str()),
+            ("connect", "http://c:8083")
+        );
+        assert!(!k.writes, "a flag never opens connectors for changes");
+        for bad in [
+            "c:8083",
+            "ftp://c",
+            "http://",
+            "http://u:pw@c:8083",
+            "http://c?x=1",
+        ] {
+            let e = Config::load(args(&["--connect", bad])).err().unwrap();
+            assert!(!format!("{e:#}").contains("pw@"), "{e:#}");
+        }
+        let file = |extra: &str| -> Result<()> {
+            let mut c: File = toml::from_str(&format!(
+                "[[cluster]]\nname='a'\nbootstrap='h:1'\n[[cluster.connect]]\nname='x'\nurl='http://c:1'\n{extra}"
+            ))?;
+            c.cluster[0].check()
+        };
+        assert!(file("writes = true").is_ok());
+        assert!(file("username = 'svc'").is_err(), "no password");
+        assert!(file("password_env = 'X'").is_err(), "no user");
+        assert!(file("password = 'plain'").is_err(), "never in the file");
     }
 }

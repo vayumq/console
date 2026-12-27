@@ -6,11 +6,11 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, enc, type ClusterInfo } from "./api";
 import { useLive } from "./live";
-import { Modal, download } from "./ui";
+import { Copy, Facts, Modal, download } from "./ui";
 
 /** Snippets for the common clients; the password is never filled in. */
 function snippets(c: ClusterInfo): [string, string][] {
-  const user = c.user ?? "USER";
+  const user = (!c.role && c.user) || "USER";
   const proto = `${c.sasl ? "SASL_" : ""}${c.tls ? "SSL" : "PLAINTEXT"}`;
   const scram = c.sasl?.startsWith("SCRAM");
   const jaas = c.sasl ? `${scram ? "org.apache.kafka.common.security.scram.ScramLoginModule" : "org.apache.kafka.common.security.plain.PlainLoginModule"} required username="${user}" password="PASSWORD";` : "";
@@ -36,32 +36,40 @@ function snippets(c: ClusterInfo): [string, string][] {
   ].join("\n");
   const kcat = `kcat -b ${c.bootstrap} -X security.protocol=${proto}${c.sasl ? ` -X sasl.mechanisms=${c.sasl} -X sasl.username=${user} -X sasl.password="$KAFKA_PASSWORD"` : ""} -L`;
   const vayu = `${c.sasl ? `VAYU_PASSWORD=... ` : ""}vayu topic list -b ${c.bootstrap}${c.tls ? " --tls --ca ca.pem" : ""}${c.sasl ? ` --sasl-mechanism ${c.sasl} --username ${user}` : ""}`;
-  return [["Java / client.properties", props], ["Python (confluent-kafka)", py], ["Go (franz-go)", go], ["kcat", kcat], ["vayu CLI", vayu]];
+  return [["Java", props], ["Python (confluent-kafka)", py], ["Go (franz-go)", go], ["kcat", kcat], ["vayu CLI", vayu]];
 }
+
+/** What to do with each snippet, in the order of snippets(). */
+const HOW = ["Save as client.properties and load it in your producer or consumer.", "Needs the confluent-kafka package.", "Needs github.com/twmb/franz-go.", "Lists the brokers and topics, a quick way to see if you can connect.", "Lists the topics from a terminal."];
 
 export function Connect({ c, onClose }: { c: ClusterInfo; onClose: () => void }) {
   const all = snippets(c);
   const [i, setI] = useState(0);
-  const [copied, setCopied] = useState(false);
   return (
-    <Modal title={`Connect to ${c.name}`} onClose={onClose} wide>
+    <Modal title={`Connect to ${c.name}`} onClose={onClose} wide sheet>
       <div className="form">
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <Facts
+          rows={[
+            ["Bootstrap servers", <span style={{ overflowWrap: "anywhere" }}>{c.bootstrap.replaceAll(",", ", ")}</span>],
+            ["Login", c.sasl ?? "None"],
+            ["Encryption", c.tls ? "TLS" : "None"],
+          ]}
+        />
+        <div className="tools">
           {all.map(([k], j) => (
-            <button key={k} className={`chip ${j === i ? "on" : ""}`} onClick={() => setI(j)} aria-pressed={j === i}>
+            <button key={k} type="button" className={`chip asis ${j === i ? "on" : ""}`} onClick={() => setI(j)} aria-pressed={j === i}>
               {k}
             </button>
           ))}
         </div>
-        <pre className="mono small" style={{ background: "#fafafa", border: "1px solid var(--rule)", borderRadius: 4, padding: 12, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
-          {all[i][1]}
-        </pre>
-        <div className="row">
-          <span className="dim small">The password is never shown here: fill it in from your secret store.</span>
-          <button className="btn" onClick={() => navigator.clipboard.writeText(all[i][1]).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1200)))}>
-            {copied ? "Copied" : "Copy"}
-          </button>
+        <div className="tools">
+          <span className="dim">{HOW[i]}</span>
+          <span className="end">
+            <Copy key={i} text={all[i][1]} />
+          </span>
         </div>
+        <pre className="pre">{all[i][1]}</pre>
+        {c.sasl && <p className="dim">The password is never shown here: fill it in from your secret store.</p>}
       </div>
     </Modal>
   );

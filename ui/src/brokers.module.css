@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+
+.pick { border: 0; background: none; font-weight: 560; cursor: pointer; }
+.pick:hover { text-decoration: underline; text-underline-offset: 3px; }
+.states span + span { margin-left: 6px; }
+.disk { min-width: 180px; }
+.disk > :global(.meter) { margin-top: 5px; }
+.apis { margin-top: 6px; overflow-wrap: anywhere; }
+.title { margin-top: 10px; font-size: 21px; font-weight: 600; letter-spacing: -.008em; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.rest { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px 20px; }
+.rest h2 { font-size: 17px; font-weight: 600; }
+.steps { display: grid; gap: 6px; padding-left: 20px; list-style: decimal; }

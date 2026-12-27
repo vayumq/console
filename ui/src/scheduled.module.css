@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright (c) 2026 Cubiconix Technologies Private Limited */
 
-.body { padding: 18px 20px 24px; }
-.figs { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--rule); border-radius: 4px; }
-.figs > div { padding: 12px 14px; border-left: 1px solid var(--rule); min-width: 0; }
-.figs > div:first-child { border-left: 0; }
-.v { font: 22px var(--mono); margin-top: 4px; white-space: nowrap; }
-.v small { font-size: 12px; color: var(--ink-3); }
-.s { font: 11px var(--mono); color: var(--ink-3); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.figs { display: grid; grid-template-columns: repeat(4, 1fr); }
+.figs > div { padding: 18px 24px; min-width: 0; }
+.figs > div + div { border-left: 1px solid var(--rule-2); }
+.figs span, .figs small { display: block; color: var(--ink-3); }
+.figs small { font-size: 13.5px; }
+.figs b { display: block; margin: 2px 0 3px; font-size: 28px; font-weight: 600; letter-spacing: -.014em; line-height: 1.2; }
+@media (max-width: 1100px) { .figs { grid-template-columns: repeat(2, 1fr); } .figs > div:nth-child(3) { border-left: 0; } .figs > div:nth-child(n+3) { border-top: 1px solid var(--rule-2); } }

@@ -45,12 +45,135 @@ pub struct Target {
     pub shared: Option<Arc<kafka::Cluster>>,
     /// For the Schema Registry and admin ports.
     pub http: reqwest::Client,
+    pub connect: Vec<crate::connect::Worker>,
 }
 
 pub struct Login {
     pub user: String,
     pub password: String,
     pub kafka: Arc<kafka::Cluster>,
+    /// Set when `user` is an account shared by people another build signed in its own way. None:
+    /// the cluster's own user, and only the cluster's ACLs decide.
+    pub person: Option<Arc<dyn Person>>,
+}
+
+/// Someone who uses a shared cluster account through this console, and what they may do with it.
+pub trait Person: Send + Sync {
+    /// The name on screen.
+    fn name(&self) -> &str;
+    /// The name in the audit log, without the role. It must identify one person.
+    fn audit(&self) -> &str;
+    fn role(&self) -> &str;
+    /// Asked on every request. False: they must log in again.
+    fn active(&self) -> bool;
+    /// `action` as in the audit log, such as `topic.create`. Err says why not.
+    fn may(&self, action: &str) -> Result<(), String>;
+    /// The same for one thing by its name. Some may change only what starts with a name of theirs.
+    fn may_on(&self, action: &str, _target: &str) -> Result<(), String> {
+        self.may(action)
+    }
+    /// How the names start that they may change, when it is not all of them.
+    fn only(&self) -> Vec<String> {
+        vec![]
+    }
+    /// Whether an entry of an access list, such as `group:payments`, means them.
+    fn is(&self, _who: &str) -> bool {
+        false
+    }
+}
+
+/// Rules another build adds to what a role allows.
+pub trait Policy: Send + Sync {
+    /// Asked before every change that the role allows. Err says why it does not happen now.
+    fn allow(&self, cx: &Ctx, action: &str, target: &str, asked: &Asked) -> Result<(), String>;
+    /// What to hide in messages from this user, in place of the rules of the settings file.
+    fn masker(&self, cx: &Ctx) -> Option<Masker>;
+}
+
+/// The request a change came with, as it was sent.
+pub struct Asked {
+    pub method: Method,
+    /// With the query.
+    pub path: String,
+    pub body: axum::body::Bytes,
+    /// For the `Policy`: one request can make many changes, and it said yes to the request.
+    pub passed: std::sync::atomic::AtomicBool,
+}
+
+/// The largest change that is accepted when a `Policy` has to see it. The JSON handlers stop at
+/// 2 MB themselves.
+const MOST_BODY: usize = 4 << 20;
+
+/// Told about sign-ins and changes, for a build that keeps a record of them. Nothing here may block
+/// for long, and nothing it does can stop a change.
+pub trait Audit: Send + Sync {
+    /// Something is about to happen. If `end` never comes, nobody knows how it went.
+    fn begin(&self, e: &Event);
+    /// It is done, or `error` says why it is not.
+    fn end(&self, id: &str, error: Option<&str>);
+    /// Someone's role did not allow it.
+    fn refused(&self, e: &Event, why: &str);
+}
+
+pub struct Event<'a> {
+    pub id: &'a str,
+    /// `Person::audit`, or `User:name` for a user of the cluster.
+    pub who: &'a str,
+    pub role: Option<&'a str>,
+    pub cluster: &'a str,
+    /// As in the log, such as `topic.create`, or `sign.in` and `sign.out`.
+    pub action: &'a str,
+    pub target: &'a str,
+}
+
+/// The changes one request makes. They end when its answer is known.
+struct Trail {
+    audit: Arc<dyn Audit>,
+    /// (id, target)
+    open: Mutex<Vec<(String, String)>>,
+}
+
+tokio::task_local! {
+    static TRAIL: Trail;
+    static ASKED: Asked;
+    /// Set by `App::call`: this login on this cluster asks, and no browser session counts.
+    static AS: (String, Arc<Login>);
+}
+
+/// Ends what `resp` answers. Some answers say 200 and list what went wrong for single items.
+async fn settle(resp: Response) -> Response {
+    let open = TRAIL.with(|t| std::mem::take(&mut *t.open.lock().unwrap()));
+    if open.is_empty() {
+        return resp;
+    }
+    let (parts, body) = resp.into_parts();
+    // Answers to changes are small JSON that is already in memory.
+    let body = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let rows = v["results"].as_array().map_or(&[][..], Vec::as_slice);
+    TRAIL.with(|t| {
+        for (i, (id, target)) in open.iter().enumerate() {
+            let error = if !parts.status.is_success() {
+                Some(v["error"].as_str().unwrap_or(parts.status.as_str()))
+            } else if rows.iter().any(|r| r["topic"].is_string()) {
+                rows.iter()
+                    .filter(|r| r["topic"] == target.as_str())
+                    .find_map(|r| r["error"].as_str())
+            } else {
+                rows.get(i).and_then(|r| r["error"].as_str())
+            };
+            t.audit.end(id, error);
+        }
+    });
+    Response::from_parts(parts, Body::from(body))
+}
+
+impl Login {
+    pub fn name(&self) -> &str {
+        self.person.as_ref().map_or(&self.user, |p| p.name())
+    }
 }
 
 struct Session {
@@ -59,9 +182,27 @@ struct Session {
     logins: HashMap<String, Arc<Login>>,
 }
 
+/// What another build adds to the console: API routes under `/api`, and the menu entries that go
+/// with them. The Community console adds nothing.
+#[derive(Default)]
+pub struct Extension {
+    pub enterprise: bool,
+    pub routes: Router<Arc<App>>,
+    pub audit: Option<Arc<dyn Audit>>,
+    pub policy: Option<Arc<dyn Policy>>,
+    /// Its own build of the UI, in place of the one in here.
+    pub ui: Option<&'static Dir<'static>>,
+}
+
 pub struct App {
+    pub enterprise: bool,
+    audit: Option<Arc<dyn Audit>>,
+    policy: Option<Arc<dyn Policy>>,
+    ui: &'static Dir<'static>,
     pub targets: Vec<Arc<Target>>,
-    pub masker: Masker,
+    masker: Masker,
+    /// Every route, for `call`.
+    router: std::sync::OnceLock<Router>,
     /// Reachable from other machines.
     public: bool,
     https: bool,
@@ -113,9 +254,52 @@ pub struct Ctx {
     pub creds: Option<(String, String)>,
     /// The user shown in the audit log.
     pub who: String,
+    pub role: Option<String>,
+    pub person: Option<Arc<dyn Person>>,
+    policy: Option<Arc<dyn Policy>>,
 }
 
 impl Ctx {
+    /// Whether this person's role covers `action`. Without a person, the cluster's ACLs decide.
+    pub fn may(&self, action: &str) -> Result<(), ApiError> {
+        self.role_allows(action, self.person.as_ref().map(|p| p.may(action)))
+    }
+
+    fn role_allows(&self, action: &str, r: Option<Result<(), String>>) -> Result<(), ApiError> {
+        let Some(Err(why)) = r else {
+            return Ok(());
+        };
+        tracing::warn!(
+            "console audit: {} refused {action} on {}",
+            self.name(),
+            self.t.cfg.id
+        );
+        let _ = TRAIL.try_with(|t| {
+            let id = kafka::random_hex(16);
+            t.audit.refused(&self.event(&id, action, ""), &why);
+        });
+        Err(ApiError(StatusCode::FORBIDDEN, why))
+    }
+
+    /// The user with their role, for the log.
+    fn name(&self) -> String {
+        match &self.role {
+            Some(r) => format!("{} as {r}", self.who),
+            None => self.who.clone(),
+        }
+    }
+
+    fn event<'a>(&'a self, id: &'a str, action: &'a str, target: &'a str) -> Event<'a> {
+        Event {
+            id,
+            who: &self.who,
+            role: self.role.as_deref(),
+            cluster: &self.t.cfg.id,
+            action,
+            target,
+        }
+    }
+
     /// Changes need writes allowed for this cluster.
     pub fn write(&self, action: &str, target: &str) -> Result<(), ApiError> {
         if !self.t.cfg.writes {
@@ -124,28 +308,57 @@ impl Ctx {
                 "this console is read-only: start it with --allow-writes (or writes = true for this cluster)".into(),
             ));
         }
+        self.change(action, target)
+    }
+
+    /// The same for a change to the console itself.
+    pub fn change(&self, action: &str, target: &str) -> Result<(), ApiError> {
+        let may = self.person.as_ref().map(|p| p.may_on(action, target));
+        self.role_allows(action, may)?;
+        if let Some(p) = &self.policy {
+            let r = ASKED.try_with(|a| p.allow(self, action, target, a));
+            // Every change comes with a request, or it does not happen.
+            let r = r.unwrap_or_else(|_| Err("This change did not come from a request.".into()));
+            r.map_err(|why| ApiError(StatusCode::FORBIDDEN, why))?;
+        }
         tracing::info!(
             "console audit: {} {action} {}/{target}",
-            self.who,
+            self.name(),
             self.t.cfg.id
         );
+        let _ = TRAIL.try_with(|t| {
+            let id = kafka::random_hex(16);
+            t.audit.begin(&self.event(&id, action, target));
+            t.open.lock().unwrap().push((id, target.into()));
+        });
         Ok(())
     }
 }
 
+/// An HTTP client with this console's timeouts and TLS (None: the public web CAs).
+fn http(tls: Option<Arc<rustls::ClientConfig>>) -> Result<reqwest::ClientBuilder> {
+    let tls = match tls {
+        Some(t) => t,
+        None => vayumq_client::tls::client_config(None, None, None)?,
+    };
+    Ok(reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(5))
+        .use_preconfigured_tls((*tls).clone()))
+}
+
+/// The same for another build. `ca` (PEM) replaces the public web CAs. Never follows redirects.
+pub fn http_client(ca: Option<&str>) -> Result<reqwest::Client> {
+    let tls = vayumq_client::tls::client_config(ca, None, None)?;
+    Ok(http(Some(tls))?
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
 impl App {
-    pub fn new(cfg: &Config) -> Result<Arc<App>> {
+    pub fn new(cfg: &Config, ext: &Extension) -> Result<Arc<App>> {
         let mut targets = vec![];
         for c in &cfg.clusters {
-            let mut b = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .connect_timeout(Duration::from_secs(5));
-            b = match c.tls_config()? {
-                Some(tls) => b.use_preconfigured_tls((*tls).clone()),
-                None => b.use_preconfigured_tls(
-                    (*vayumq_client::tls::client_config(None, None, None)?).clone(),
-                ),
-            };
             let shared = (!c.login())
                 .then(|| c.security(None))
                 .transpose()?
@@ -153,12 +366,29 @@ impl App {
             targets.push(Arc::new(Target {
                 cfg: c.clone(),
                 shared,
-                http: b.build()?,
+                http: http(c.tls_config()?)?.build()?,
+                connect: if c.connect.is_empty() {
+                    vec![]
+                } else {
+                    // A redirect could carry the console's login to another host.
+                    let h = http(c.tls_config()?)?
+                        .redirect(reqwest::redirect::Policy::none())
+                        .build()?;
+                    c.connect
+                        .iter()
+                        .map(|k| crate::connect::Worker::new(k.clone(), h.clone()))
+                        .collect()
+                },
             }));
         }
         Ok(Arc::new(App {
+            enterprise: ext.enterprise,
+            audit: ext.audit.clone(),
+            policy: ext.policy.clone(),
+            ui: ext.ui.unwrap_or(&UI),
             targets,
             masker: Masker::new(&cfg.masks)?,
+            router: Default::default(),
             public: !cfg.listen.ip().is_loopback(),
             https: cfg.tls.is_some(),
             sessions: Mutex::default(),
@@ -189,6 +419,10 @@ impl App {
 
     /// The session's login for cluster `id`, if any (and not expired).
     pub fn login_of(&self, headers: &HeaderMap, id: &str) -> Option<Arc<Login>> {
+        let active = |l: &Arc<Login>| l.person.as_ref().is_none_or(|p| p.active());
+        if let Ok(own) = AS.try_with(|(c, l)| (c == id).then(|| l.clone())) {
+            return own.filter(active);
+        }
         let t = Self::token(headers)?;
         let mut m = self.sessions.lock().unwrap();
         let now = Instant::now();
@@ -198,7 +432,54 @@ impl App {
             return None;
         }
         s.seen = now;
-        s.logins.get(id).cloned()
+        let login = s.logins.get(id).cloned();
+        drop(m);
+        login.filter(active)
+    }
+
+    /// Asks this console something as `login`, who is not in a browser. Every rule for people counts
+    /// for them too: the role, the `Policy`, what is hidden, and the record. `path` starts with
+    /// `/api/`. Only for a cluster where people log in.
+    pub async fn call(
+        &self,
+        cluster: &str,
+        login: Arc<Login>,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        use tower::Service;
+        let broken = |_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the console could not answer".into(),
+            )
+        };
+        if self.target(cluster)?.shared.is_some() {
+            return Err(bad("this cluster has no login"));
+        }
+        let mut router = self.router.get().expect("invariant: set by serve").clone();
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .map_err(|_| bad("this can’t be asked"))?;
+        let resp = AS
+            .scope((cluster.into(), login), router.call(req))
+            .await
+            .unwrap_or_else(|e: Infallible| match e {});
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 << 20)
+            .await
+            .map_err(broken)?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        if status.is_success() {
+            return Ok(v);
+        }
+        let why = v["error"].as_str().unwrap_or(status.as_str());
+        Err(ApiError(status, why.into()))
     }
 
     pub fn ctx(&self, headers: &HeaderMap, id: &str) -> Result<Ctx, ApiError> {
@@ -209,6 +490,9 @@ impl App {
                 kafka: k.clone(),
                 who: t.cfg.username.clone().unwrap_or("console".into()),
                 creds,
+                role: None,
+                person: None,
+                policy: self.policy.clone(),
                 t,
             });
         }
@@ -218,9 +502,43 @@ impl App {
         Ok(Ctx {
             kafka: l.kafka.clone(),
             creds: Some((l.user.clone(), l.password.clone())),
-            who: format!("User:{}", l.user),
+            who: match &l.person {
+                Some(p) => p.audit().into(),
+                None => format!("User:{}", l.user),
+            },
+            role: l.person.as_ref().map(|p| p.role().into()),
+            person: l.person.clone(),
+            policy: self.policy.clone(),
             t,
         })
+    }
+
+    /// What to hide from this user in messages.
+    pub fn masker(&self, cx: &Ctx) -> Masker {
+        let own = self.policy.as_ref().and_then(|p| p.masker(cx));
+        own.unwrap_or_else(|| self.masker.clone())
+    }
+
+    /// Tells the audit about a sign-in or sign-out.
+    pub fn tell(
+        &self,
+        who: &str,
+        role: Option<&str>,
+        cluster: &str,
+        action: &str,
+        error: Option<&str>,
+    ) {
+        let Some(a) = &self.audit else { return };
+        let id = kafka::random_hex(16);
+        a.begin(&Event {
+            id: &id,
+            who,
+            role,
+            cluster,
+            action,
+            target: "",
+        });
+        a.end(&id, error);
     }
 
     /// Try the user's SASL login against the cluster; on success remember it in the session.
@@ -264,32 +582,45 @@ impl App {
                 "console: failed login as {user} to {} from {ip}",
                 t.cfg.name
             );
-            return Err(
-                if msg.contains("SASL") || msg.contains("auth") || msg.contains("credentials") {
-                    ApiError(
-                        StatusCode::UNAUTHORIZED,
-                        "wrong user name or password".into(),
-                    )
-                } else {
-                    ApiError(StatusCode::BAD_GATEWAY, msg)
-                },
-            );
+            drop(f);
+            let wrong = msg.contains("SASL") || msg.contains("auth") || msg.contains("credentials");
+            if wrong {
+                let why = Some("wrong user name or password");
+                self.tell(&format!("User:{user}"), None, id, "sign.in", why);
+            }
+            return Err(if wrong {
+                ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "wrong user name or password".into(),
+                )
+            } else {
+                ApiError(StatusCode::BAD_GATEWAY, msg)
+            });
         }
         tracing::info!("console: User:{user} logged in to {} from {ip}", t.cfg.name);
-        let login = Arc::new(Login {
+        self.tell(&format!("User:{user}"), None, id, "sign.in", None);
+        let login = Login {
             user: user.into(),
             password: password.into(),
             kafka: k,
-        });
+            person: None,
+        };
+        Ok(self.remember(headers, vec![(id.into(), login)]))
+    }
+
+    /// Adds logins, by cluster id, to the browser's session. Returns the Set-Cookie value when
+    /// that started a new session.
+    pub fn remember(&self, headers: &HeaderMap, logins: Vec<(String, Login)>) -> Option<String> {
+        let logins = logins.into_iter().map(|(id, l)| (id, Arc::new(l)));
         let now = Instant::now();
         let mut m = self.sessions.lock().unwrap();
         if let Some(s) = Self::token(headers)
             .and_then(|tok| m.get_mut(&tok))
             .filter(|s| s.expires > now)
         {
-            s.logins.insert(id.into(), login);
+            s.logins.extend(logins);
             s.seen = now;
-            return Ok(None);
+            return None;
         }
         if m.len() > 10_000 {
             m.retain(|_, s| s.expires > now);
@@ -300,21 +631,35 @@ impl App {
             Session {
                 expires: now + SESSION_TTL,
                 seen: now,
-                logins: HashMap::from([(id.to_string(), login)]),
+                logins: logins.collect(),
             },
         );
         let secure = if self.https { "; Secure" } else { "" };
-        Ok(Some(format!(
+        Some(format!(
             "{COOKIE}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
             SESSION_TTL.as_secs()
-        )))
+        ))
     }
 
     pub fn logout(&self, headers: &HeaderMap, id: &str) {
         if let Some(t) = Self::token(headers)
             && let Some(s) = self.sessions.lock().unwrap().get_mut(&t)
+            && let Some(l) = s.logins.remove(id)
         {
-            s.logins.remove(id);
+            let Some(p) = &l.person else {
+                return self.tell(&format!("User:{}", l.user), None, id, "sign.out", None);
+            };
+            // One sign-in opened several clusters, so logging out closes all of them.
+            let mut left = vec![id.to_string()];
+            s.logins.retain(|c, l| {
+                l.person.is_none() || {
+                    left.push(c.clone());
+                    false
+                }
+            });
+            for c in left {
+                self.tell(p.audit(), None, &c, "sign.out", None);
+            }
         }
     }
 }
@@ -370,7 +715,17 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         )
         .into_response()
     } else {
-        next.run(req).await
+        let run = watched(&app, req, next);
+        match &app.audit {
+            Some(audit) => {
+                let trail = Trail {
+                    audit: audit.clone(),
+                    open: Mutex::default(),
+                };
+                TRAIL.scope(trail, async { settle(run.await).await }).await
+            }
+            None => run.await,
+        }
     };
     let h = resp.headers_mut();
     for (k, v) in [
@@ -389,28 +744,58 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     resp
 }
 
-/// The single-page app: files from ui/dist, and index.html for every client-side route.
-async fn asset(req: Request) -> Response {
-    let path = req.uri().path().trim_start_matches('/');
-    let (file, path) = match UI.get_file(path) {
-        Some(f) if !path.is_empty() => (f, path),
-        _ if path.starts_with("api/") || path.starts_with("assets/") => {
-            return ApiError(StatusCode::NOT_FOUND, "not found".into()).into_response();
-        }
-        _ => match UI.get_file("index.html") {
-            Some(f) => (f, "index.html"),
-            None => return (StatusCode::NOT_FOUND, "UI not built").into_response(),
-        },
+/// Runs a request, and lets a `Policy` see all of it when it can change something.
+async fn watched(app: &App, req: Request, next: Next) -> Response {
+    if app.policy.is_none() || matches!(*req.method(), Method::GET | Method::HEAD) {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, MOST_BODY).await else {
+        return ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "this request is too large".into(),
+        )
+        .into_response();
     };
-    let ctype = match path.rsplit('.').next() {
+    let asked = Asked {
+        method: parts.method.clone(),
+        path: parts.uri.to_string(),
+        body: body.clone(),
+        passed: Default::default(),
+    };
+    let req = Request::from_parts(parts, Body::from(body));
+    ASKED.scope(asked, next.run(req)).await
+}
+
+/// The content type of a file of the UI.
+fn kind(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("woff2") => "font/woff2",
         Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
+    }
+}
+
+/// The single-page app: files from ui/dist, and index.html for every client-side route.
+async fn asset(State(app): State<Arc<App>>, req: Request) -> Response {
+    let path = req.uri().path().trim_start_matches('/');
+    let (file, path) = match app.ui.get_file(path) {
+        Some(f) if !path.is_empty() => (f, path),
+        _ if path.starts_with("api/") || path.starts_with("assets/") => {
+            return ApiError(StatusCode::NOT_FOUND, "not found".into()).into_response();
+        }
+        _ => match app.ui.get_file("index.html") {
+            Some(f) => (f, "index.html"),
+            None => return (StatusCode::NOT_FOUND, "UI not built").into_response(),
+        },
     };
+    let ctype = kind(path);
     // Vite names built files by content hash; index.html must be checked on every load.
     let cache = if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
@@ -427,15 +812,16 @@ async fn asset(req: Request) -> Response {
         .into_response()
 }
 
-pub async fn serve(cfg: Config) -> Result<()> {
-    let app = App::new(&cfg)?;
+pub async fn serve(cfg: Config, ext: Extension) -> Result<()> {
+    let app = App::new(&cfg, &ext)?;
     let router = Router::new()
-        .nest("/api", crate::api::routes())
+        .nest("/api", crate::api::routes().merge(ext.routes))
         .route("/healthz", axum::routing::get(|| async { "ok" }))
         .fallback(asset)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
-        .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app.clone());
+    let _ = app.router.set(router.clone());
+    let router = router.layer(tower_http::compression::CompressionLayer::new());
     let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     let scheme = if cfg.tls.is_some() { "https" } else { "http" };
     tracing::info!(
@@ -528,6 +914,60 @@ pub fn basic(user: &str, pass: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_file_of_the_ui_has_a_content_type() {
+        fn files(d: &include_dir::Dir) -> Vec<String> {
+            let mut all: Vec<_> = d.files().map(|f| f.path().display().to_string()).collect();
+            all.extend(d.dirs().flat_map(files));
+            all
+        }
+        for f in files(&UI) {
+            assert_ne!(kind(&f), "application/octet-stream", "{f}");
+        }
+    }
+
+    #[derive(Default)]
+    struct Kept(Mutex<Vec<String>>);
+    impl Audit for Kept {
+        fn begin(&self, _: &Event) {}
+        fn end(&self, id: &str, error: Option<&str>) {
+            let line = format!("{id} {}", error.unwrap_or("ok"));
+            self.0.lock().unwrap().push(line);
+        }
+        fn refused(&self, _: &Event, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn each_change_ends_with_its_own_result() {
+        async fn ends(status: StatusCode, answer: serde_json::Value) -> Vec<String> {
+            let kept = Arc::new(Kept::default());
+            let trail = Trail {
+                audit: kept.clone(),
+                open: Mutex::new(vec![("1".into(), "a".into()), ("2".into(), "b".into())]),
+            };
+            let resp = (status, axum::Json(answer.clone())).into_response();
+            let after = TRAIL.scope(trail, settle(resp)).await;
+            let body = axum::body::to_bytes(after.into_body(), 9999).await.unwrap();
+            assert_eq!(body, answer.to_string(), "the answer stays as it was");
+            std::mem::take(&mut *kept.0.lock().unwrap())
+        }
+        let ok = StatusCode::OK;
+        assert_eq!(ends(ok, json!({"ok": true})).await, ["1 ok", "2 ok"]);
+        let down = ApiError(StatusCode::BAD_GATEWAY, "down".into());
+        assert_eq!(
+            ends(down.0, json!({"error": down.1})).await,
+            ["1 down", "2 down"]
+        );
+        // Access rules answer in order.
+        let rules = json!({"results": [{"ok": true}, {"error": "no"}]});
+        assert_eq!(ends(ok, rules).await, ["1 ok", "2 no"]);
+        // Moves answer by partition of a topic.
+        let row = |t, e| json!({"topic": t, "partition": 0, "error": e});
+        let none = None::<&str>;
+        let moves = json!({"results": [row("a", none), row("a", Some("no")), row("b", none)]});
+        assert_eq!(ends(ok, moves).await, ["1 no", "2 ok"]);
+    }
 
     #[test]
     fn host_and_origin_checks() {
