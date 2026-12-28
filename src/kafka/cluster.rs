@@ -588,6 +588,20 @@ impl Cluster {
         names: &[&str],
         keys: &[&str],
     ) -> HashMap<String, HashMap<String, String>> {
+        let all = self.configs_from(resource_type, names, keys).await;
+        let values = |c: HashMap<String, (String, i8)>| c.into_iter().map(|(k, v)| (k, v.0));
+        all.into_iter()
+            .map(|(n, c)| (n, values(c).collect()))
+            .collect()
+    }
+
+    /// The same with where each value comes from: 5 is a default that nobody set.
+    pub(super) async fn configs_from(
+        &self,
+        resource_type: i8,
+        names: &[&str],
+        keys: &[&str],
+    ) -> HashMap<String, HashMap<String, (String, i8)>> {
         if names.is_empty() {
             return HashMap::new();
         }
@@ -620,7 +634,10 @@ impl Cluster {
                         .map(|c| {
                             (
                                 c.name.to_string(),
-                                c.value.map(|v| v.to_string()).unwrap_or_default(),
+                                (
+                                    c.value.map(|v| v.to_string()).unwrap_or_default(),
+                                    c.config_source,
+                                ),
                             )
                         })
                         .collect(),

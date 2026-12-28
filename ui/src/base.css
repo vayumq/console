@@ -271,6 +271,7 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-
 .form { padding: 12px 24px 22px; display: grid; gap: 16px; }
 .form label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 520; color: var(--ink-2); }
 .form label .dim { font-weight: 430; }
+.form .field { display: grid; gap: 6px; align-content: start; }
 .form input:not([type="checkbox"], [type="radio"]), .form select, .form textarea { min-height: 40px; border: 1px solid var(--rule); border-radius: var(--r-s); padding: 8px 12px; font: 430 14.5px var(--sans); color: var(--ink); background: var(--well); min-width: 0; }
 .form textarea, .form input.mono { font: 13.5px/1.55 var(--mono); }
 .form textarea { min-height: 120px; resize: vertical; }
@@ -303,6 +304,8 @@ summary { cursor: pointer; }
 @media (max-width: 640px) { :root { --pad: 14px; } }
 /* only for screen readers */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* or it sticks out of a table that scrolls and widens the page */
+th:has(.sr) { position: relative; }
 
 /* Things answer softly. */
 @media (prefers-reduced-motion: no-preference) {

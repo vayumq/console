@@ -173,23 +173,29 @@ export function CreateTopic({ onClose, stay }: { onClose: () => void; /** Do not
   return (
     <Modal title="New topic" onClose={onClose} sheet>
       <form className="form" onSubmit={submit}>
-        <label>
-          Name
-          <input name="name" required autoFocus pattern="[a-zA-Z0-9._\-]{1,249}" title="Letters, digits, . _ and -" placeholder="orders" aria-describedby="hint-n" />
+        <div className="field">
+          <label>
+            Name
+            <input name="name" required autoFocus pattern="[a-zA-Z0-9._\-]{1,249}" title="Letters, digits, . _ and -" placeholder="orders" aria-describedby="hint-n" />
+          </label>
           <span id="hint-n" className="dim small">What the messages are about. Letters, digits, dots, dashes and underscores. It cannot be changed later.</span>
-        </label>
+        </div>
         <p className="dim">The rest is fine as it is for a first topic.</p>
         <div className="two">
-          <label>
-            Partitions
-            <input name="partitions" type="number" min={1} defaultValue={6} required aria-describedby="hint-p" />
+          <div className="field">
+            <label>
+              Partitions
+              <input name="partitions" type="number" min={1} defaultValue={6} required aria-describedby="hint-p" />
+            </label>
             <span id="hint-p" className="dim small">As many consumers of one group can read at the same time. You can add more later, never fewer.</span>
-          </label>
-          <label>
-            Copies (replication factor)
-            <input name="replication" type="number" min={1} max={brokers} placeholder="Cluster default" aria-describedby="hint-r" />
+          </div>
+          <div className="field">
+            <label>
+              Copies (replication factor)
+              <input name="replication" type="number" min={1} max={brokers} placeholder="Cluster default" aria-describedby="hint-r" />
+            </label>
             <span id="hint-r" className="dim small">{brokers === 1 ? "This cluster has one broker, so one copy." : "3 copies survive the loss of a broker without stopping writes."}</span>
-          </label>
+          </div>
         </div>
         <div className="two">
           <label>

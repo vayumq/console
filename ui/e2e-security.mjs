@@ -315,7 +315,7 @@ try {
   await real();
   await pretend("/acls", { authorizer: false, acl_error: null, acl_total: 0, acls: [], me: null });
   await page.goto(`${c}/security?tab=acls`);
-  await page.getByText("This cluster has no authorizer, so ACLs are not enforced and everyone may do everything").waitFor();
+  await page.getByText("This cluster does not use access rules").waitFor();
   await page.goto(`${c}/security/principals/User:x`);
   await page.getByText("This cluster has no authorizer").waitFor();
   assert.equal(await page.getByText(/^What x can do/).count(), 0, "no promise where nothing is enforced");

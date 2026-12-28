@@ -37,7 +37,7 @@
 .who { border: 0; background: none; }
 /* beside the logo; under it when the sidebar is closed */
 .top { position: relative; flex: none; }
-.fold { position: absolute; right: 0; top: -5px; width: 42px; height: 38px; display: grid; place-items: center; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-3); cursor: pointer; }
+.fold { position: absolute; right: 0; top: 1px; width: 42px; height: 38px; display: grid; place-items: center; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-3); cursor: pointer; }
 /* Closed, the logo has the place to itself; point at the sidebar and it becomes the button that opens it. */
 .slim .side { cursor: e-resize; }
 .slim .fold { opacity: 0; }

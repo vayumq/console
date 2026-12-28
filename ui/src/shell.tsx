@@ -146,6 +146,7 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
   });
   useEffect(() => {
     main.current!.scrollTop = 0;
+    menuBox.current!.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest" });
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) main.current!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
   }, [path]);
 
@@ -291,7 +292,7 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
       </aside>
       {tip && <span className={st.tip} style={{ left: tip.x, top: tip.y }} aria-hidden="true">{tip.text}{tip.key && <kbd>{tip.key}</kbd>}</span>}
       <Notch onSettings={() => setSettings(true)} />
-      <main ref={main} className={st.main}>
+      <main ref={main} className={st.main} tabIndex={-1}>
         <Outlet />
       </main>
       {palette && <Palette base={base} cluster={c.id} onClose={() => setPalette(false)} />}

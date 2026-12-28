@@ -422,14 +422,15 @@ impl Cluster {
     }
 
     /// Topics (of `names`) whose min.insync.replicas is above `copies`: producers with acks=all
-    /// would be refused. Fails when a topic's settings cannot be read, rather than guess.
+    /// would be refused. A default counts for nothing: it is 1, and VayuMQ's follows the number of
+    /// copies. Fails when a topic's settings cannot be read, rather than guess.
     pub async fn min_insync_above(
         &self,
         names: &[&str],
         copies: usize,
     ) -> Result<Vec<(String, usize)>> {
         let key = "min.insync.replicas";
-        let c = self.configs_of(2, names, &[key]).await;
+        let c = self.configs_from(2, names, &[key]).await;
         if let Some(t) = names.iter().find(|t| !c.contains_key(**t)) {
             bail!(
                 "Could not read {key} of {t}, so it is not safe to remove copies. Nothing was moved."
@@ -437,7 +438,8 @@ impl Cluster {
         }
         let mut v: Vec<(String, usize)> = c
             .into_iter()
-            .filter_map(|(t, c)| Some((t, c.get(key)?.parse().ok()?)))
+            .filter_map(|(t, c)| c.get(key).filter(|v| v.1 != 5).map(|v| (t, v.0.clone())))
+            .filter_map(|(t, v)| Some((t, v.parse().ok()?)))
             .filter(|(_, min)| *min > copies)
             .collect();
         v.sort();
