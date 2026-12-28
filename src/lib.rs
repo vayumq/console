@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! vayu-console: a web console for VayuMQ and any Kafka-compatible cluster. See docs/DESIGN.md.
 //! A library, so that another build can add its own routes (`web::Extension`).

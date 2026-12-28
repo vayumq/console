@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Scheduled messages (VayuMQ): pending per node and per target topic, next due time.
 
 import { useQuery } from "@tanstack/react-query";
@@ -84,9 +84,9 @@ export function Scheduled() {
               </span>
             </div>
             {!d.scan.exists ? (
-              <Empty bare pic="clock" title="Nothing was ever scheduled on this cluster"><p>To deliver a message later, open a topic, choose Send a message, and set when.</p></Empty>
+              <Empty bare pic="clock" title="Nothing was ever scheduled on this cluster"><p>To deliver a message later, choose Send a message on a topic, and set when.</p><Link className="btn go" to="/c/$cluster/topics" params={{ cluster: c.id }}>Choose a topic</Link></Empty>
             ) : !d.scan.topics.length ? (
-              <Empty bare pic="clock" title="Nothing is waiting"><p>To deliver a message later, open a topic, choose Send a message, and set when.</p></Empty>
+              <Empty bare pic="clock" title="Nothing is waiting"><p>To deliver a message later, choose Send a message on a topic, and set when.</p><Link className="btn go" to="/c/$cluster/topics" params={{ cluster: c.id }}>Choose a topic</Link></Empty>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table className="t">

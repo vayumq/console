@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // What only VayuMQ (or a new Kafka) has: share and Streams groups, object storage, restarting a broker safely.
 // Usage: node e2e-vayu.mjs [base URL] [cluster id]   against three brokers with the groups mail-workers (share)
 // and click-counter (streams) and the topic archive in object storage. RESTART="command {id}" also restarts the broker.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Scheduled messages (VayuMQ): totals and next due time from each node's admin port
 //! (`/v1/schedule`), and pending messages per target topic from a capped read of `vayu.schedule`

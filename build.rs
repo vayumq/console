@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! The binary embeds ui/dist (built with `npm --prefix ui run build`). Without it, embed a page
 //! that says so, so `cargo build` and `cargo test` work before the UI is built.

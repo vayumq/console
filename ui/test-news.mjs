@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // What the cutout remembers: node test-news.mjs
 import assert from "node:assert/strict";
 import { NONE, clear, fresh, look, own, unseen } from "./src/news.ts";

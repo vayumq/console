@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Settings of a topic or a broker, grouped by purpose, explained, and editable on a topic.
 
 import { announce } from "./notch";

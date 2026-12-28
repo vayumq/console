@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // One topic: what it is, its messages (list and detail, filters, live, send), partitions, consumers,
 // settings and access. The Messages page is the same message browser with a topic picker.
 
@@ -10,7 +10,7 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, type Bytesish, type ClusterInfo, type Page, type Rec, type Topic as T } from "./api";
 import type { MsgSearch } from "./main";
-import { whyNot, PathBar, useCluster, useOverview, useRowKeys, useTopics } from "./shell";
+import { own, whyNot, PathBar, useCluster, useOverview, useRowKeys, useTopics } from "./shell";
 import { topicRates, useLive } from "./live";
 import { Configs, human } from "./configs";
 import { KIND, Produce, cannotResend } from "./produce";
@@ -22,7 +22,7 @@ import st from "./topic.module.css";
 const TABS = [["messages", "Messages"], ["partitions", "Partitions"], ["consumers", "Consumers"], ["config", "Settings"], ["acls", "Access"]] as const;
 
 const useTopic = (c: string, t: string) =>
-  useQuery({ queryKey: [c, "topic", t], queryFn: () => api<T>(`/clusters/${enc(c)}/topics/${enc(t)}`), refetchInterval: 10000, enabled: !!t });
+  useQuery({ queryKey: [c, "topic", t], select: own<T>, queryFn: () => api<T>(`/clusters/${enc(c)}/topics/${enc(t)}`), refetchInterval: 10000, enabled: !!t });
 
 export function Topic() {
   const c = useCluster();
@@ -166,7 +166,7 @@ export function MessagesPage() {
       {t && !error ? (
         <Messages key={name} topic={t} live={live} onResend={setSend} />
       ) : (
-        <div className="page">{error ? <ErrorNote error={error} retry={q.error ? q.refetch : list.refetch} /> : list.data && !name ? <div className="box empty">{topics.length ? "Choose a topic to read its messages." : "No topics yet. Create one, or start a producer."}</div> : <Loading />}</div>
+        <div className="page">{error ? <ErrorNote error={error} retry={q.error ? q.refetch : list.refetch} /> : list.data && !name ? <Empty pic="message" title="No messages yet"><p>Messages live in topics, and this cluster has none yet. Make a topic first.</p><Link className="btn go" to="/c/$cluster/topics" params={{ cluster: c.id }}>Go to topics</Link></Empty> : <Loading />}</div>
       )}
       {send && t && <Produce topic={t.name} partitions={t.partitions} init={send} onClose={() => setSend(null)} />}
     </>
@@ -575,7 +575,7 @@ function Partitions({ t }: { t: T }) {
               {th("end", "next offset", true)}
               {th("messages", compacted(t) ? "messages, at most" : "messages", true)}
               {th("bytes", "size")}
-              {c.writes && <th aria-label="Actions" />}
+              {c.writes && <th><span className="sr">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -724,7 +724,7 @@ function Consumers({ topic }: { topic: string }) {
               waiting
             </th>
             <th className="r">partitions</th>
-            <th aria-label="Actions" />
+            <th><span className="sr">Actions</span></th>
           </tr>
         </thead>
         <tbody>

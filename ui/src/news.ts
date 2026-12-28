@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // What the cutout tells: problems that came, problems that went, and what this person did. Also which problems
 // they cleared. Kept for this browser tab only, for each cluster and login, and forgotten at log-out.
 

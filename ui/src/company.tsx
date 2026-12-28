@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Company login on the login form of an Enterprise build. The Community console has no /api/sso.
 
 import { useQuery } from "@tanstack/react-query";

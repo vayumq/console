@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Topics: a filterable, sortable list with live rates, and the create-topic dialog.
 
 import { usePage, Capped } from "./pages";
@@ -137,14 +137,14 @@ export function Topics() {
 {pager}
           </div>
         )}
-        {q.data && !sorted.length && (all.length === hidden ? <Empty pic="topic" title="No topics yet"><p>A topic keeps messages in the order they arrive. Create one, or start an app that sends messages.</p></Empty> : <div className="box empty">No topic matches.</div>)}
+        {q.data && !sorted.length && (all.length === hidden ? <Empty pic="topic" title="No topics yet"><p>Make one for each kind of message, for example orders.</p>{c.writes && <button className="btn go" onClick={() => setCreate(true)}>New topic</button>}</Empty> : <div className="box empty">No topic matches.</div>)}
       </div>
       {create && <CreateTopic onClose={() => setCreate(false)} />}
     </>
   );
 }
 
-function CreateTopic({ onClose }: { onClose: () => void }) {
+export function CreateTopic({ onClose, stay }: { onClose: () => void; /** Do not open the new topic. */ stay?: boolean }) {
   const c = useCluster();
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -164,7 +164,8 @@ function CreateTopic({ onClose }: { onClose: () => void }) {
       await api(`/clusters/${enc(c.id)}/topics`, "POST", { name: f.name, partitions: Number(f.partitions), replication_factor: f.replication ? Number(f.replication) : -1, configs });
       await qc.invalidateQueries({ queryKey: [c.id] });
       announce("Topic created", f.name);
-      nav({ to: "/c/$cluster/topics/$topic", params: { cluster: c.id, topic: f.name } });
+      if (stay) onClose();
+      else nav({ to: "/c/$cluster/topics/$topic", params: { cluster: c.id, topic: f.name } });
     } catch (x) {
       setErr(x);
     }
@@ -174,8 +175,10 @@ function CreateTopic({ onClose }: { onClose: () => void }) {
       <form className="form" onSubmit={submit}>
         <label>
           Name
-          <input name="name" required autoFocus pattern="[a-zA-Z0-9._\-]{1,249}" title="Letters, digits, . _ and -" />
+          <input name="name" required autoFocus pattern="[a-zA-Z0-9._\-]{1,249}" title="Letters, digits, . _ and -" placeholder="orders" aria-describedby="hint-n" />
+          <span id="hint-n" className="dim small">What the messages are about. Letters, digits, dots, dashes and underscores. It cannot be changed later.</span>
         </label>
+        <p className="dim">The rest is fine as it is for a first topic.</p>
         <div className="two">
           <label>
             Partitions

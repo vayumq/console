@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Copyright (c) 2026 The VayuMQ Authors */
 
 .facts { padding: 0 var(--pad) 16px; flex: none; }
 .tabs { margin: 0 var(--pad) 18px; flex: none; }
@@ -80,3 +80,4 @@
 /* a JSON message as names and values */
 .fields { font-weight: 510; }
 .fields i { font-style: normal; font-weight: 430; color: var(--ink-3); }
+@media (max-width: 640px) { .row { min-width: 560px; } .third { grid-template-columns: minmax(0, 1fr); } .body dl { grid-template-columns: 104px minmax(0, 1fr); } }

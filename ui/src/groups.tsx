@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Consumer groups: list with lag trend; one group with members, offsets, reset, delete.
 
 import { usePage, Capped } from "./pages";
@@ -130,7 +130,7 @@ export function Groups() {
 {pager}
           </div>
         )}
-        {q.data && !sorted.length && (all.length ? <div className="box empty">No group matches.</div> : <Empty pic="group" title="No consumer groups yet"><p>One appears here when an app starts reading with a <span className="mono">group.id</span>.</p></Empty>)}
+        {q.data && !sorted.length && (all.length ? <div className="box empty">No group matches.</div> : <Empty pic="group" title="No consumer groups yet"><p>One appears here by itself when an app starts to read. Connect an app shows how.</p><Link className="btn go" to="/c/$cluster" params={{ cluster: c.id }} search={{ connect: 1 }}>Connect an app</Link></Empty>)}
       </div>
     </>
   );

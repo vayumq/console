@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Pure helpers of the admin layer: offset-reset planning, config validation, cluster kind,
 //! and the admin requests (configs, partitions, ACLs, offsets, records, reassignments).

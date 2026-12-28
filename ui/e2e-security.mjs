@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Users, access rules and quotas in system Chrome. Makes and removes only names starting with t-security-.
 // Usage: node e2e-security.mjs [base URL] [cluster id]   (a cluster with ACLs and writes allowed)
 //   READONLY=id     the same cluster on a read-only entry of the console

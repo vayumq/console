@@ -16,7 +16,7 @@ RUN cargo build --release --locked
 
 # glibc + libgcc only, runs as uid 65532, no shell.
 FROM gcr.io/distroless/cc-debian13:nonroot
-LABEL org.opencontainers.image.vendor="Cubiconix Technologies Private Limited" \
+LABEL org.opencontainers.image.vendor="VayuMQ" \
       org.opencontainers.image.description="VayuMQ console" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /src/target/release/vayu-console /usr/local/bin/vayu-console

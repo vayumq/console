@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! The kinds of group that DescribeGroups does not know: consumer groups on the new protocol
 //! (KIP-848), share groups (queues, KIP-932) and Kafka Streams groups (KIP-1071). It calls them Dead.

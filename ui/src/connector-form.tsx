@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Create or edit a connector: a form built from the worker's own definitions, or JSON. The worker
 // checks every save. Hidden values come as •••• and go back as ••••: the server puts them back.
 

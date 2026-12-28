@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! The cluster's Schema Registry (Confluent REST API: VayuMQ, Confluent, Karapace, Redpanda,
 //! Apicurio's ccompat), passed through for an allow-list of paths and methods, as the session's

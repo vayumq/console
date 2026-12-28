@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Client for one Kafka Connect cluster's REST API (Apache Kafka Connect, Confluent, Debezium,
 //! Strimzi, ...). It always runs with the console's own login for that worker, so who may do what

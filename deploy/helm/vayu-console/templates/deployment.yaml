@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright (c) 2026 Cubiconix Technologies Private Limited
+# Copyright (c) 2026 The VayuMQ Authors
 {{- $tls := required "tls.secretName is required: the console serves HTTPS itself" .Values.tls.secretName }}
 apiVersion: apps/v1
 kind: Deployment

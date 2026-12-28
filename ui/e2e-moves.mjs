@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // End-to-end check of "Move partitions" on a cluster of three or more brokers, in system Chrome.
 // It really moves data, using topics it creates (t-moves.e2e-*) and deletes.
 // Usage: node e2e-moves.mjs [base URL] [cluster id]   (the console must run with --allow-writes)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Kafka Connect: the list of connectors, and one connector with its tasks, config and offsets.
 // The server hides secrets before anything gets here (src/connect_secrets.rs).
 

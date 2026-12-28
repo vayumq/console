@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Live traffic samples of one cluster (GET /live, Server-Sent Events), shared by every screen.
 
 import { useSyncExternalStore } from "react";

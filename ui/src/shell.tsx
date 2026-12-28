@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // The frame around every screen: sidebar, page header, login, settings, keyboard shortcuts and the
 // command palette (Ctrl K).
 
@@ -21,7 +21,10 @@ import st from "./shell.module.css";
 
 export const useSession = () => useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/session") });
 export const useOverview = (c: string) => useQuery({ queryKey: [c, "overview"], queryFn: () => api<Overview>(`/clusters/${enc(c)}/overview`), refetchInterval: 5000 });
-export const useTopics = (c: string) => useQuery({ queryKey: [c, "topics"], queryFn: () => api<{ topics: TopicRow[]; total: number }>(`/clusters/${enc(c)}/topics`), refetchInterval: 10000 });
+/** The broker makes this topic for scheduled messages, so it is not one of theirs. */
+export const own = <T extends { name: string; internal: boolean }>(t: T): T => (t.name === "vayu.schedule" ? { ...t, internal: true } : t);
+const ownList = (d: { topics: TopicRow[]; total: number }) => ({ ...d, topics: d.topics.map(own) });
+export const useTopics = (c: string) => useQuery({ queryKey: [c, "topics"], select: ownList, queryFn: () => api<{ topics: TopicRow[]; total: number }>(`/clusters/${enc(c)}/topics`), refetchInterval: 10000 });
 
 /** The current cluster's settings from the session. On the page of one topic, group or schema that
  *  is not theirs to change, `writes` is off. */
@@ -98,10 +101,10 @@ function active(menu: typeof NAV, path: string, base: string): string {
 export function Shell() {
   const { cluster } = useParams({ strict: false }) as { cluster: string };
   const s = useSession();
-  if (s.error) return <div className={st.center}><Empty pic="offline" title="The console does not answer"><p role="alert">{s.error.message}</p><button className="btn go" onClick={() => s.refetch()}>Try again</button></Empty></div>;
+  if (s.error) return <main className={st.center}><Empty pic="offline" title="The console does not answer" whole><p role="alert">{s.error.message}</p><button className="btn go" onClick={() => s.refetch()}>Try again</button></Empty></main>;
   if (!s.data) return null;
   const c = s.data.clusters.find((x) => x.id === cluster);
-  if (!c) return <div className={st.center}><ErrorNote error={`No cluster ${cluster}.`} /></div>;
+  if (!c) return <main className={st.center}><Empty pic="search" title={`There is no cluster called “${cluster}”`} whole><p>It may have been renamed or taken out of the console's settings, or the address is wrong.</p>{s.data.clusters[0] && <Link className="btn go" to="/">Go to {s.data.clusters[0].name}</Link>}</Empty></main>;
   if (c.login && !c.user) return <Login c={c} person={s.data.clusters.find((x) => x.role)?.user} />;
   return <Frame c={c} clusters={s.data.clusters} />;
 }
@@ -110,6 +113,7 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
   const base = `/c/${enc(c.id)}`;
   const path = useRouterState({ select: (r) => r.location.pathname });
   const menu = useNav();
+  const enterprise = useSession().data?.enterprise;
   const warning = licenceWarning(useLicence().data);
   const on = active(menu, decodeURIComponent(path), decodeURIComponent(base));
   const ov = useOverview(c.id);
@@ -212,7 +216,7 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
         <div className={st.top}>
           <Link to={base} className={st.brand} aria-label="VayuMQ console" tabIndex={slim ? -1 : undefined}>
             {LOGO}
-            <span>VayuMQ</span>
+            <span>VayuMQ<small>{enterprise ? "Enterprise" : "Community"}</small></span>
           </Link>
           <button className={st.fold} onClick={() => setSlim(!slim)} aria-expanded={!slim} aria-label={slim ? "Open the sidebar" : "Collapse the sidebar"} data-tip={slim ? "Open the sidebar" : "Collapse the sidebar"} data-key="Ctrl B">
             <Icon name="side" />
@@ -341,6 +345,17 @@ function useSlim(): [boolean, (v: boolean) => void] {
   return [mine ? mine === "yes" : narrow, set];
 }
 
+/** What a page is about, for someone who has never used Kafka. */
+const ABOUT: Record<string, string> = {
+  topics: "A topic is a named list of messages. Your apps write to it and read from it.",
+  messages: "What your apps have sent, newest first.",
+  "consumer groups": "A group is one app that reads messages, on one or more machines. Here you see whether it keeps up.",
+  schemas: "A schema says which fields a message has, so every app reads it the same way.",
+  connectors: "A connector copies data between this cluster and another system, such as a database.",
+  brokers: "Brokers are the servers that keep your messages.",
+  "move partitions": "A topic is split into partitions, and each one lives on a few brokers. Move them after you add a broker or before you remove one.",
+};
+
 /** The top of each screen: a way back when it is one thing out of a list, its name, what it is, then actions. */
 export function PathBar({ parts, meta, children }: { parts: (string | [string, string])[]; meta?: ReactNode; children?: ReactNode }) {
   const back = parts.slice(0, -1) as [string, string][];
@@ -360,6 +375,7 @@ export function PathBar({ parts, meta, children }: { parts: (string | [string, s
         )}
         {/* A page's own name gets a capital; the name of a topic or group stays as it is. */}
         <h1 title={last.length > 60 ? last : undefined}>{back.length ? last : last[0].toUpperCase() + last.slice(1)}</h1>
+        {!back.length && ABOUT[last] && <p className={st.meta}>{ABOUT[last]}</p>}
         {meta && <div className={st.meta}>{meta}</div>}
       </div>
       <div className={st.acts}>{children}</div>

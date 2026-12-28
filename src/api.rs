@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! The JSON API the single-page app calls (docs/DESIGN.md §2). Every cluster route runs as the
 //! session's login for that cluster (web.rs `Ctx`); changes check `Ctx::write` first.

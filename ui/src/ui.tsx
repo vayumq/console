@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Small shared pieces: charts, JSON view, sortable tables, dialogs, errors.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -153,11 +153,11 @@ export type PicName = "topic" | "message" | "group" | "schema" | "plug" | "searc
 export const Pic = ({ name }: { name: PicName }) => <img className="pic" src={`/pics/${name}.webp`} alt="" draggable={false} />;
 
 /** Where there is nothing to show yet: what will be here, and how to get it. */
-export function Empty({ pic, title, children, bare }: { pic: PicName; title: string; children?: ReactNode; bare?: boolean }) {
+export function Empty({ pic, title, children, bare, whole }: { pic: PicName; title: string; children?: ReactNode; bare?: boolean; /** It is the whole page, so this is its heading. */ whole?: boolean }) {
   return (
     <div className={bare ? "nothing" : "box nothing"}>
       <Pic name={pic} />
-      <h2>{title}</h2>
+      {whole ? <h1>{title}</h1> : <h2>{title}</h2>}
       {children}
     </div>
   );

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // End-to-end check of the topic page: facts, settings, produce with a schema, paging, columns.
 // Usage: node e2e-topic.mjs [base URL] [cluster id] [base URL of a read-only console on the same
 // cluster] (the first needs --allow-writes and --registry). Makes its own topics and schemas,
@@ -384,16 +384,16 @@ try {
   await page.getByText("This topic has no messages yet").waitFor();
   await page.getByRole("button", { name: "Send a message" }).click();
   await page.waitForFunction(() => [...document.querySelectorAll("[role=dialog] select")].some((s) => s.value === "2"));
-  assert.equal(await field("Value schema").inputValue(), `${run}.avro-value`);
+  assert.equal(await field("Message schema").inputValue(), `${run}.avro-value`);
   assert.equal(await field("Key schema").inputValue(), `${run}.avro-key`);
   await field("Key").fill('"k1"');
-  await field("Value").fill('{"id": "ord_1", "amount": {"value": 12.5}}');
+  await field("Message").fill('{"id": "ord_1", "amount": {"value": 12.5}}');
   await refused(1, async () => {
     await press("Send");
     await say(/^Not sent, the value could not be encoded\. amount\.value: expected a number in quotes/);
   });
   await shot("produce");
-  await field("Value").fill('{"id": "ord_1", "amount": {"value": "12.5"}, "note": "gift ₹"}');
+  await field("Message").fill('{"id": "ord_1", "amount": {"value": "12.5"}, "note": "gift ₹"}');
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 0\.$/);
   await page.keyboard.press("Escape");
@@ -405,24 +405,24 @@ try {
   step("send again: the same schema and text, encoded again to the same record");
   await page.getByRole("button", { name: "Send again" }).click();
   await page.waitForFunction(() => [...document.querySelectorAll("[role=dialog] select")].some((s) => s.value === "2"));
-  assert.equal(await field("Value schema").inputValue(), `${run}.avro-value`);
+  assert.equal(await field("Message schema").inputValue(), `${run}.avro-value`);
   assert.equal(await field("Key").inputValue(), '"k1"');
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 1\.$/);
   step("produce: an older version, plain text, and a delete marker");
-  await field("Value version").selectOption("1");
-  await field("Value").fill('{"id": "x", "note": "y"}');
+  await field("Message version").selectOption("1");
+  await field("Message").fill('{"id": "x", "note": "y"}');
   await refused(1, async () => {
     await press("Send");
     await say(/note: shop\.Order has no such field; it has id$/);
   });
-  await field("Value").fill('{"id": "x"}');
+  await field("Message").fill('{"id": "x"}');
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 2\.$/);
-  await field("Value format").selectOption("text");
+  await field("Message format").selectOption("text");
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 3\.$/);
-  await field("Value format").selectOption("none");
+  await field("Message format").selectOption("none");
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 4\.$/);
   await page.keyboard.press("Escape");
@@ -437,17 +437,17 @@ try {
   await subject("proto-value", "PROTOBUF", 'syntax = "proto3"; package shop; message Ping { string x = 1; } message Order { string id = 1; message Line { string sku = 1; int32 qty = 2; } repeated Line lines = 2; }');
   await page.goto(`${c}/topics/${proto}`);
   await page.getByRole("button", { name: "Send a message" }).click();
-  await field("Value message type").selectOption("shop.Order");
-  await field("Value").fill('{"id": "o", "lines": [{"sku": "a", "qty": 1}, {"sku": "b", "qty": "many"}]}');
+  await field("Message type").selectOption("shop.Order");
+  await field("Message").fill('{"id": "o", "lines": [{"sku": "a", "qty": 1}, {"sku": "b", "qty": "many"}]}');
   await refused(1, async () => {
     await press("Send");
     await say(/lines\[1\]\.qty: /);
   });
-  await field("Value").fill('{"id": "o", "lines": [{"sku": "a", "qty": 1}]}');
+  await field("Message").fill('{"id": "o", "lines": [{"sku": "a", "qty": 1}]}');
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 0\.$/);
-  await field("Value message type").selectOption("shop.Order.Line");
-  await field("Value").fill('{"sku": "b"}');
+  await field("Message type").selectOption("shop.Order.Line");
+  await field("Message").fill('{"sku": "b"}');
   await press("Send");
   await say(/^Sent\. It is in partition 0 at offset 1\.$/);
   await page.keyboard.press("Escape");

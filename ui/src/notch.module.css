@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Copyright (c) 2026 The VayuMQ Authors */
 /* Black in both themes: it is a cut in the screen, not a thing on the page. */
 /* notch.tsx draws the outline and sets the size, a frame at a time. */
 .notch { position: fixed; z-index: 20; top: 0; left: 50%; width: 280px; height: 46px; transform: translateX(-50%); color: #f5f5f7; }

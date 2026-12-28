@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Secrets in connector configs, error traces and offsets. The browser only ever gets the text
 //! `show` and `scrub` return, with `MASK` in place of a secret. `resolve` puts the stored value

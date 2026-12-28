@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Records in the Schema Registry wire format (magic byte 0, big-endian schema id, for Protobuf
 //! the message indexes, then the payload) decoded to JSON, as the VayuMQ broker's registry does

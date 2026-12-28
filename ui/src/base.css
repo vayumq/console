@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Copyright (c) 2026 The VayuMQ Authors */
 /* Tokens and the shared pieces: panels, tables, buttons, fields, pills, dialogs. Greys without a tint; edges
    and shadows strong enough for an ordinary office screen; and saffron only at full strength: the main button, the icon of the page you are on, what needs you. IBM Plex Sans for everything people read; IBM Plex Mono only for message content, code and exact names of
    settings. Colours come from the tokens, never written in a screen's own file. */
@@ -161,7 +161,7 @@ table.t:not(.box .t) tbody tr:last-child td:last-child { border-bottom-right-rad
 /* nothing here yet, or not there at all: a picture, what it means, what to do */
 .nothing { padding: 44px 24px 56px; display: grid; justify-items: center; gap: 8px; text-align: center; overflow-wrap: anywhere; }
 .nothing .pic { width: 196px; height: 147px; margin-bottom: 14px; }
-.nothing h2 { font-size: 21px; font-weight: 580; letter-spacing: -.008em; }
+.nothing :is(h1, h2) { font-size: 21px; font-weight: 580; letter-spacing: -.008em; }
 .nothing p { max-width: 58ch; color: var(--ink-3); }
 .nothing .btn { margin-top: 12px; }
 .pic { object-fit: contain; user-select: none; }
@@ -300,6 +300,9 @@ summary { cursor: pointer; }
   @keyframes arrive { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 }
 @media (max-width: 1100px) { :root { --pad: 22px; } }
+@media (max-width: 640px) { :root { --pad: 14px; } }
+/* only for screen readers */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Things answer softly. */
 @media (prefers-reduced-motion: no-preference) {

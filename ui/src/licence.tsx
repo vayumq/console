@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // The licence of an Enterprise build. The Community console has no /api/licence and needs none.
 
 import { useState, type DragEvent } from "react";
@@ -181,7 +181,7 @@ function Current({ l }: { l: Licence }) {
                   <Steps
                     steps={[
                       ["Sign in to your VayuMQ portal", "The place where you started your trial or paid."],
-                      ["Open Licence and press Copy licence", "Or download it as a file."],
+                      ["Open Licence and press Copy licence", "You can also download it as a file, or make a short key to type."],
                       ["Paste it below", "The Enterprise pages switch on at once. No restart."],
                     ]}
                   />

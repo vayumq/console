@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // End-to-end check of the console against a running cluster with traffic, in system Chrome.
 // Usage: node e2e.mjs [base URL] [cluster id]   (the console must run with --allow-writes)
 // Writes screenshots to ../docs/screens/ when SHOTS=1. LOGIN="base cluster user password" also
@@ -165,7 +165,7 @@ await page.getByLabel("Filter messages").fill("");
 await page.getByRole("button", { name: "Search" }).click();
 await page.getByRole("button", { name: "Send a message" }).click();
 await page.getByRole("dialog").getByLabel("Key", { exact: true }).fill(name);
-await page.getByLabel("Value", { exact: true }).fill(JSON.stringify({ order_id: name, status: "PAID", amount: { value: 100, currency: "INR" } }));
+await page.getByRole("dialog").getByLabel("Message", { exact: true }).fill(JSON.stringify({ order_id: name, status: "PAID", amount: { value: 100, currency: "INR" } }));
 await page.getByLabel("Headers, one name: value per line").fill("source: e2e");
 await page.getByRole("button", { name: "Send", exact: true }).click();
 await page.getByText(/^Sent\. It is in partition \d+ at offset [\d,]+\.$/).waitFor();
@@ -660,7 +660,7 @@ await shot("security-quotas");
 step("scheduled: schedule a message, see it pending");
 await page.goto(`${c}/topics/orders.dlq`);
 await page.getByRole("button", { name: "Send a message" }).click();
-await page.getByLabel("Value", { exact: true }).fill('{"e2e": "scheduled"}');
+await page.getByRole("dialog").getByLabel("Message", { exact: true }).fill('{"e2e": "scheduled"}');
 await page.getByLabel("Deliver").selectOption("after");
 await page.getByLabel("Delay in seconds").fill("3600");
 await page.getByRole("button", { name: "Send", exact: true }).click();

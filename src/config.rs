@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Command line and config file. One cluster can be given with flags alone; several clusters
 //! and masking rules come from a TOML file (`--config`). Passwords are only referenced

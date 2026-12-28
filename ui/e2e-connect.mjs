@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // End-to-end check of the Kafka Connect screens against a real worker, in system Chrome.
 // Usage: node e2e-connect.mjs [base URL] [cluster id]     SHOTS=dir also saves screenshots.
 // Worker and Postgres: work/console-compare/connect-worker.sh (table shop.public.orders with rows).

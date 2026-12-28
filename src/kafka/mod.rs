@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! The Kafka admin layer: metadata, leader routing, offsets, groups, configs, ACLs. Connections,
 //! SASL, TLS and record encoding come from the vayumq-client crate; this module is the interim

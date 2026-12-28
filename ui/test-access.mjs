@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Checks src/access.ts against Kafka's documented ACL rules: node test-access.mjs
 import assert from "node:assert/strict";
 import { build, covers, explain, firstOn, losses, locksOut, readsWithoutGroup, toPrincipal } from "./src/access.ts";

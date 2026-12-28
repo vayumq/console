@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Routes. Every screen lives under /c/{cluster}; / goes to the first cluster.
 
 import { Empty } from "./ui";
@@ -40,7 +40,7 @@ function Home() {
   if (back) return <Navigate to={back} replace />;
   const first = s.data?.clusters.find((c) => c.user) ?? s.data?.clusters[0];
   if (first) return <Navigate to="/c/$cluster" params={{ cluster: first.id }} />;
-  return s.error ? <p style={{ padding: 24 }}>{(s.error as Error).message}</p> : null;
+  return s.error ? <main className="page" style={{ paddingTop: 72 }}><Empty pic="offline" title="The console does not answer" whole><p role="alert">{(s.error as Error).message}</p><button className="btn go" onClick={() => s.refetch()}>Try again</button></Empty></main> : null;
 }
 
 const str = (v: unknown) => (v == null || v === "" ? undefined : String(v));
@@ -114,7 +114,7 @@ const router = createRouter({
   ),
   defaultNotFoundComponent: () => (
     <div className="page" style={{ paddingTop: 72 }}>
-      <Empty pic="search" title="No such page">
+      <Empty pic="search" title="No such page" whole>
         <p>The address is wrong, or the page has moved.</p>
         <Link className="btn go" to="/">
           Go to the overview

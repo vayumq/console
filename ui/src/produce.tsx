@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Write one message: key and value as plain text, or as JSON the server encodes with a schema.
 
 import { announce } from "./notch";
@@ -87,8 +87,8 @@ export function Produce({ topic, partitions, init, onClose }: { topic: string; p
     <Modal title={`Send a message to ${topic}`} onClose={onClose} wide sheet>
       <form className={st.send} onSubmit={submit}>
         <div className="form">
-        <PartEditor name="Key" topic={topic} fresh={init.key === undefined} p={key} set={setKey} />
         <PartEditor name="Value" topic={topic} fresh={init.value === undefined} p={value} set={setValue} />
+        <PartEditor name="Key" topic={topic} fresh={init.key === undefined} p={key} set={setKey} />
         <label>
           Headers, one name: value per line
           <textarea name="headers" defaultValue={headerText(init.headers ?? [])} style={{ minHeight: 44, height: 44 }} placeholder="source: checkout" />
@@ -155,6 +155,7 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
   const reg = `/clusters/${enc(c.id)}/registry`;
   const own = `${topic}-${name.toLowerCase()}`;
   const on = p.mode === "schema";
+  const shown = name === "Value" ? "Message" : "Key";
   const [touched, setTouched] = useState(false);
   const subjects = useQuery({ queryKey: [c.id, "produce", "subjects"], queryFn: () => api<string[]>(`${reg}/subjects`), enabled: c.registry });
   // A message sent again names its schema by id only: find the subject it came from.
@@ -194,9 +195,23 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
   const forget = { version: undefined, id: undefined, message: undefined };
   return (
     <fieldset className={st.part}>
+      {p.mode !== "none" && (
+        <label>
+          <span>
+            {shown}
+            {on && <span className="dim">{` as JSON${kind ? `, sent as ${kind}` : ""}`}</span>}
+          </span>
+          {name === "Key" && !on ? (
+            <input value={p.text} aria-label="Key" onChange={(e) => choose({ text: e.target.value })} placeholder="No key" aria-describedby="hint-k" />
+          ) : (
+            <textarea value={p.text} aria-label={shown} onChange={(e) => choose({ text: e.target.value })} autoFocus={name === "Value"} spellCheck={false} style={{ minHeight: name === "Key" ? 44 : 96, height: name === "Key" ? 44 : undefined }} />
+          )}
+          {name === "Key" && <span id="hint-k" className="dim small">You can leave it empty. Messages with the same key, for example a customer number, stay in order.</span>}
+        </label>
+      )}
       <div className={st.third}>
         <label>
-          {name} format
+          {shown} format
           <select value={p.mode} onChange={(e) => choose({ mode: e.target.value as Part["mode"], ...(e.target.value === "schema" && !p.subject && p.id == null && subjects.data?.includes(own) ? { subject: own } : {}) })}>
             <option value="text">Plain text</option>
             {(c.registry || on) && <option value="schema">With a schema</option>}
@@ -206,7 +221,7 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
         {on && (
           <>
             <label>
-              {name} schema
+              {shown} schema
               <select value={p.subject ?? ""} onChange={(e) => choose({ subject: e.target.value || undefined, ...forget })}>
                 {!p.subject && <option value="">{p.id != null ? `schema ${p.id}` : "Choose a subject"}</option>}
                 {p.subject && !subjects.data?.includes(p.subject) && <option>{p.subject}</option>}
@@ -217,7 +232,7 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
             </label>
             {p.subject && (
               <label>
-                {name} version
+                {shown} version
                 <select value={p.version ?? ""} onChange={(e) => choose({ ...forget, version: Number(e.target.value) })}>
                   {[...(versions.data ?? (p.version != null ? [p.version] : []))].reverse().map((x) => (
                     <option key={x}>{x}</option>
@@ -230,7 +245,7 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
       </div>
       {on && proto && (
         <label>
-          {name} message type
+          {shown} type
           <select value={p.message ?? ""} onChange={(e) => choose({ message: e.target.value })}>
             {(messages.data?.messages ?? (p.message ? [p.message] : [])).map((x) => (
               <option key={x}>{x}</option>
@@ -239,19 +254,6 @@ function PartEditor({ name, topic, fresh, p, set }: { name: "Key" | "Value"; top
         </label>
       )}
       {on && <ErrorNote error={subjects.error ?? versions.error ?? v.error ?? messages.error} />}
-      {p.mode !== "none" && (
-        <label>
-          <span>
-            {name}
-            {on && <span className="dim">{` as JSON${kind ? `, sent as ${kind}` : ""}`}</span>}
-          </span>
-          {name === "Key" && !on ? (
-            <input value={p.text} aria-label="Key" onChange={(e) => choose({ text: e.target.value })} placeholder="No key" />
-          ) : (
-            <textarea value={p.text} aria-label={name} onChange={(e) => choose({ text: e.target.value })} autoFocus={name === "Value"} spellCheck={false} style={{ minHeight: name === "Key" ? 44 : 96, height: name === "Key" ? 44 : undefined }} />
-          )}
-        </label>
-      )}
       {on && v.data && (
         <details className="small">
           <summary>Show the schema</summary>

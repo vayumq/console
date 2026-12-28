@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // The cutout at the top of every page, shaped like the one in a laptop screen. On the left how
 // things are: a light that beats like a heart, and words. In the middle the messages coming in each second, on the
 // right light or dark, settings and Enterprise. It is always as wide as its words. Click it

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Client quotas: how fast a user or a client id may go. List, set, change, remove.
 
 import { useState } from "react";
@@ -74,7 +74,7 @@ export function Quotas({ creating, onClose }: { creating: boolean; onClose: () =
                         {KEYS[k]?.col ?? k}
                       </th>
                     ))}
-                    <th aria-label="Actions" />
+                    <th><span className="sr">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>

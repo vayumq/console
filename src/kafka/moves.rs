@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Moving partitions: what the planner (plan.rs) needs to know, moves in progress, submitting and
 //! cancelling, and the replication speed limit with its clean-up, all over the Kafka protocol

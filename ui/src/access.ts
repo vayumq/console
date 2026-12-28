@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // What access rules (ACLs) mean, as Kafka's StandardAuthorizer reads them: a deny always wins; an
 // allow of read, write, delete or alter also allows describe, and alter configs also allows
 // describe configs, but a deny only denies the operation it names (or all). No imports, so

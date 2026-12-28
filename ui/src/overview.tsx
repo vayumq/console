@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Overview: how the cluster is, in one sentence, and what needs care; then the key figures, live
 // traffic, the consumer groups furthest behind, checks and the brokers.
 
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { api, enc, type Brokers, type Group, type Overview as Ov } from "./api";
 import type { ConnectCluster } from "./connectors";
 import { PathBar, useCluster, useOverview, useTopics } from "./shell";
@@ -14,6 +14,8 @@ import { Icon } from "./icons";
 import { Chart, Empty, Loading } from "./ui";
 import { bytes, groupState, int, plural, short } from "./format";
 import { Connect, useDiagnostics } from "./connect";
+import { CreateTopic } from "./topics";
+import { Produce } from "./produce";
 import type { Issue } from "./news";
 import st from "./overview.module.css";
 
@@ -78,6 +80,35 @@ export function useHealth(c: { id: string; name: string; connect: boolean }) {
   return o && groups ? { ...health(c.name, `/c/${enc(c.id)}`, o, groups, trends, fenced, cn.data?.connect), ready: !!br.data && (!c.connect || !!cn.data) } : null;
 }
 
+/** The way to a first message, until this cluster has been used. */
+function Start({ topic, sent, read, onConnect }: { topic?: { name: string; partitions: number }; sent: boolean; read: boolean; onConnect: () => void }) {
+  const c = useCluster();
+  const [open, setOpen] = useState<"topic" | "send" | null>(null);
+  const steps = [
+    { done: !!topic, title: "Make a topic", text: "A topic is a named list of messages. Make one for each kind, for example orders.", label: "Make a topic", go: () => setOpen("topic") },
+    { done: sent, title: "Send a message", text: topic ? `Write any text and send it to ${topic.name}. You see it arrive at once.` : "Write any text and see it arrive.", label: "Send a message", go: () => setOpen("send") },
+    { done: read, title: "Connect your app", text: "Copy a few lines into your app, so that it sends and reads by itself.", label: "Show me how", go: onConnect },
+  ];
+  const now = steps.findIndex((s) => !s.done);
+  return (
+    <section className={`box ${st.start}`}>
+      <h2>Your first message, in 3 steps</h2>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={s.title} aria-current={i === now ? "step" : undefined}>
+            <span className={s.done ? st.did : ""}>{s.done ? <Icon name="ok" /> : i + 1}</span>
+            <div><b>{s.title}{s.done && <span className="sr"> (done)</span>}</b><p>{s.text}</p></div>
+            {i === now && <button className="btn go" disabled={i < 2 && !c.writes} onClick={s.go}>{s.label}</button>}
+          </li>
+        ))}
+      </ol>
+      {!c.writes && now < 2 && <p className="dim">This console may only look. Start it with <code>--allow-writes</code>, or ask the person who runs it.</p>}
+      {open === "topic" && <CreateTopic stay onClose={() => setOpen(null)} />}
+      {open === "send" && topic && <Produce topic={topic.name} partitions={topic.partitions} init={{}} onClose={() => setOpen(null)} />}
+    </section>
+  );
+}
+
 export function Overview() {
   const c = useCluster();
   const ov = useOverview(c.id);
@@ -86,15 +117,18 @@ export function Overview() {
   const live = useLive(c.id);
   const h = useHealth(c);
   const tl = useTopics(c.id).data?.topics;
-  const [connect, setConnect] = useState(false);
+  const [connect, setConnect] = useState((useSearch({ strict: false }) as { connect?: number }).connect === 1);
   const diagnostics = useDiagnostics(c);
   const s = live.samples;
   const o = ov.data;
-  if (!o) return (<><PathBar parts={["overview"]} /><div className="page">{ov.error ? <Empty pic="offline" title="The cluster does not answer"><p role="alert">{ov.error.message}</p></Empty> : <Loading />}</div></>);
+  if (!o) return (<><PathBar parts={["overview"]} /><div className="page">{ov.error ? <Empty pic="offline" title="The cluster does not answer"><p role="alert">{ov.error.message}</p><p>Check that the brokers are running, and that this machine can reach {c.bootstrap}. This page tries again by itself.</p><button className="btn go" onClick={() => ov.refetch()}>Try again</button></Empty> : <Loading />}</div></>);
   const groups = gr.data?.groups ?? [];
   const fenced = br.data?.brokers.filter((b) => b.fenced).length ?? 0;
   const rates = topicRates(s);
   const busy = (tl ?? []).filter((t) => !t.internal).sort((a, b) => (rates[b.name] ?? 0) - (rates[a.name] ?? 0) || (b.messages ?? 0) - (a.messages ?? 0)).slice(0, 5);
+  const mine = (tl ?? []).filter((t) => !t.internal);
+  const sent = mine.some((t) => t.messages);
+  const fresh = !!tl && !!gr.data && mine.length < 4 && !(sent && groups.length);
   const byLag = [...groups].sort((a, b) => (b.lag ?? 0) - (a.lag ?? 0)).slice(0, 5);
   const recent = s.slice(-30);
   const down = o.offline ? `${plural(o.offline, "partition")} can’t be used` : fenced ? `${fenced} of ${plural(br.data?.brokers.length ?? o.brokers, "broker")} not working` : o.brokers === 1 ? "The broker is working" : `All ${o.brokers} brokers are working`;
@@ -102,16 +136,16 @@ export function Overview() {
     <>
       <PathBar parts={["overview"]}>
         <button className="btn" onClick={diagnostics} title="Download what the console sees as one JSON file, for a support ticket">Diagnostics bundle</button>
-        <button className="btn go" onClick={() => setConnect(true)}>Connect an app</button>
+        <button className={`btn ${fresh ? "" : "go"}`} onClick={() => setConnect(true)}>Connect an app</button>
       </PathBar>
-      {connect && <Connect c={c} onClose={() => setConnect(false)} />}
+      {connect && <Connect c={c} topic={busy[0]?.name} onClose={() => setConnect(false)} />}
       <div className="page">
         <section className={`box ${st.cluster}`}>
           <div>
             <p>{c.name}</p>
             <h2>{down}</h2>
             <p>
-              {plural(o.topics, "topic")}, {bytes(o.data_bytes)} stored. <Link to="/c/$cluster/brokers" params={{ cluster: c.id }}>View brokers</Link>
+              {!tl ? "" : mine.length ? `${plural(mine.length, "topic")}, ` : "No topics yet, "}{bytes(o.data_bytes)} stored. <Link to="/c/$cluster/brokers" params={{ cluster: c.id }}>View brokers</Link>
             </p>
             {h?.issues.length ? (
               <ul>
@@ -129,6 +163,7 @@ export function Overview() {
           </div>
           <img src="/wind.webp" alt="" />
         </section>
+        {fresh && <Start topic={mine[0]} sent={sent} read={groups.length > 0} onConnect={() => setConnect(true)} />}
         <section className={`box ${st.live}`}>
           {([["Messages coming in", 0, "var(--saffron)"], ["Messages going out", 1, "var(--ink-3)"]] as const).map(([label, k, color]) => {
             const v = recent.map((x) => (k ? x.out : x.in)[0]);
@@ -143,7 +178,7 @@ export function Overview() {
             );
           })}
         </section>
-        <div className={st.two}>
+        {!!(busy.length || groups.length) && <div className={st.two}>
           <section className="box">
             <div className="h">
               <h2>Busiest topics</h2>
@@ -184,7 +219,7 @@ export function Overview() {
             )}
             {gr.data && !byLag.length && <div className="empty">No consumer groups yet.</div>}
           </section>
-        </div>
+        </div>}
       </div>
     </>
   );

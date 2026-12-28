@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Data masking: applied on the server, so masked text never reaches the browser (or an export,
 //! or a screenshot). Rules come from the config file. Same idea as Kafbat kafka-ui's DataMasking

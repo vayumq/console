@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Kafka Connect: connectors, their tasks, configs and offsets (docs/DESIGN.md §3 for who may do
 //! what). Typed operations only: nothing here passes a path or a query through to the worker.

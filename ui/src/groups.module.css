@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Copyright (c) 2026 The VayuMQ Authors */
 
 /* one group: how it is, in words, then its numbers */
 .say { padding: 24px 24px 20px; }
@@ -33,3 +33,4 @@
 .plan { max-height: 280px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-s); }
 
 @media (max-width: 1300px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .stats small { white-space: normal; } }

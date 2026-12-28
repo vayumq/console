@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Security: users with what rules they have, all ACLs, client quotas. The tab and the filters are
 // in the URL. Also the pieces the principal and give-access pages share (rule table, dialogs).
 
@@ -53,8 +53,9 @@ export function Security() {
   const [s, set] = useSecuritySearch();
   const tab = TABS.find((t) => t === s.tab) ?? "users";
   const [dialog, setDialog] = useState<"user" | "acl" | "quota" | null>(null);
+  const off = useAcls(c.id).data?.authorizer === false;
   const button = (label: string, d: typeof dialog, main = false) => (
-    <button className={`btn ${main ? "go" : ""}`} disabled={!c.manages} title={c.manages ? "" : whyNot(c)} onClick={() => setDialog(d)}>
+    <button className={`btn ${main ? "go" : ""}`} disabled={!c.manages || (d === "acl" && off)} title={!c.manages ? whyNot(c) : d === "acl" && off ? NO_RULES : ""} onClick={() => setDialog(d)}>
       <Icon name="plus" />
       {label}
     </button>
@@ -83,11 +84,15 @@ export function Security() {
   );
 }
 
+/** Without an authorizer the broker refuses every rule, so nothing here offers to make one. */
+const NO_RULES = "This cluster does not use access rules";
+
 export function GiveAccessButton({ user }: { user?: string }) {
   const c = useCluster();
   const nav = useNavigate();
+  const off = useAcls(c.id).data?.authorizer === false;
   return (
-    <button className="btn go" disabled={!c.manages} title={c.manages ? "" : whyNot(c)} onClick={() => nav({ to: "/c/$cluster/security/give-access", params: { cluster: c.id }, search: { user } })}>
+    <button className="btn go" disabled={!c.manages || off} title={!c.manages ? whyNot(c) : off ? NO_RULES : ""} onClick={() => nav({ to: "/c/$cluster/security/give-access", params: { cluster: c.id }, search: { user } })}>
       <Icon name="security" />
       Give access
     </button>
@@ -270,7 +275,7 @@ function Users() {
                 {th("allow", "allow rules", true)}
                 {th("deny", "deny rules", true)}
                 {everyone > 0 && th("every", "for everyone", true)}
-                <th aria-label="Actions" />
+                <th><span className="sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -313,7 +318,7 @@ function Users() {
           {pager}
         </div>
       )}
-      {q.data && rules.data && !sorted.length && (text ? <div className="box empty">No user matches.</div> : <Empty pic="lock" title="No users and no access rules yet"><p>Make a user first, then give them access.</p></Empty>)}
+      {q.data && rules.data && !sorted.length && (text ? <div className="box empty">No user matches.</div> : <Empty pic="lock" title={known ? "No users and no access rules yet" : "No users yet"}><p>{known ? "Make a user first, then give them access." : "Make a user for each app that logs in."}</p></Empty>)}
       {edit && <UserForm user={edit} onClose={() => setEdit(null)} />}
       {del && <DeleteUser name={del} onClose={() => setDel(null)} />}
     </>
@@ -462,6 +467,7 @@ export function DeleteUser({ name, onClose, onDone }: { name: string; onClose: (
 
 function AclList() {
   const c = useCluster();
+  const kind = useOverview(c.id).data?.kind;
   const q = useAcls(c.id);
   const [{ q: text = "", type, perm }, set] = useSecuritySearch();
   const rows = useMemo(() => {
@@ -472,7 +478,7 @@ function AclList() {
   }, [q.data, text, type, perm]);
   if (q.error) return <ErrorNote error={q.error} retry={q.refetch} />;
   if (!q.data) return <Loading />;
-  if (!q.data.authorizer) return <Enforcement />;
+  if (!q.data.authorizer) return <Empty pic="lock" title="This cluster does not use access rules"><p>Everyone who can reach the brokers may do everything.{kind === "vayumq" && <> To use rules, start the brokers with <code>--authorizer</code>.</>}</p></Empty>;
   const kinds = [...new Set(q.data.acls.map((a) => a.resource_type))].sort().map((k) => RES[k] ?? String(k));
   return (
     <>
@@ -543,7 +549,8 @@ export function RuleTable({ rules, empty, view = "", panel = true }: { rules: Ac
               {th("op", "operation")}
               {th("on", "on")}
               {th("host", "from address")}
-              <th className="r" aria-label="Actions">
+              <th className="r">
+                <span className="sr">Actions</span>
                 {chosen.length > 0 && (
                   <button className="btn sm danger" onClick={() => setDel(chosen.map((r) => r.a))}>
                     Delete {chosen.length} selected

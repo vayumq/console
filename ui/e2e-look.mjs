@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // How screens hold up: both themes, three widths, long names, empty, failing and unreachable clusters.
 // Checks accessibility (axe), sideways scrolling, clipped headings and browser errors. Writes nothing.
 //   AXE=path/to/axe.min.js SHOTS=dir node e2e-look.mjs http://127.0.0.1:29080 lab [path-part...]

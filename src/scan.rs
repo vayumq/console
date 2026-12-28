@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! Message browsing: filters, scans bounded in records, bytes and time, live tail, rendering of
 //! one record as JSON, and the produce form. Ported from the VayuMQ broker's console/ops.rs.

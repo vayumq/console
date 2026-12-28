@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // What the pages of VayuMQ Enterprise look like, for people who use the free console. The pages
 // themselves are not in this repository: the Enterprise build has them in place of this file.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 // Move partitions: what is on each broker, moves in progress, and a planner whose result is
 // reviewed before anything happens. The server makes the plan (src/kafka/plan.rs).
 
@@ -230,7 +230,7 @@ function Running({ moving }: { moving: Moving[] }) {
                   <th>to brokers</th>
                   <th>copied</th>
                   <th>time left</th>
-                  <th aria-label="Actions" />
+                  <th><span className="sr">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -540,7 +540,7 @@ function Picker({ sel, onSel, s, set }: { sel: Sel; onSel: (s: Sel) => void; s: 
                 {th("partitions", "partitions", true)}
                 {th("replication", "copies", true)}
                 {th("bytes", "size", true)}
-                <th aria-label="Actions" />
+                <th><span className="sr">Actions</span></th>
               </tr>
             </thead>
             <tbody>

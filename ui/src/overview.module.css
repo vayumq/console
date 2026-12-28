@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright (c) 2026 Cubiconix Technologies Private Limited */
+/* Copyright (c) 2026 The VayuMQ Authors */
 .cluster { position: relative; overflow: hidden; display: flex; align-items: center; gap: 32px; min-height: 224px; padding: 26px 32px; background: var(--card); }
 .cluster > div { flex: 1; min-width: 0; }
 .cluster p { font-size: 16px; color: var(--ink-3); }
@@ -35,3 +35,16 @@
 .stats b { display: block; margin: 2px 0 3px; font-size: 30px; font-weight: 600; letter-spacing: -.014em; line-height: 1.2; }
 @media (max-width: 1100px) { .two, .live { grid-template-columns: minmax(0, 1fr); } .live > div + div { border-left: 0; border-top: 1px solid var(--rule-2); } .cluster > img { width: 170px; margin-right: 6px; } .cluster h2 { font-size: 28px; } .stats { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 700px) { .cluster { padding: 20px; } .cluster > img { display: none; } .cluster li { flex-wrap: wrap; } .cluster li > span { flex: 1 1 calc(100% - 40px); } .cluster li > a { margin-left: 31px; } }
+@media (max-width: 640px) { .stats > div { padding: 14px 16px; } .stats b { font-size: 22px; } }
+/* the first message, step by step */
+.start { padding: 22px 24px 10px; }
+.start h2 { font-size: 19px; font-weight: 590; }
+.start ol { list-style: none; margin-top: 8px; }
+.start li { display: flex; align-items: center; gap: 16px; padding: 14px 0; color: var(--ink-3); }
+.start li + li { border-top: 1px solid var(--rule-2); }
+.start li > span { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--pick); font-weight: 600; }
+.start li[aria-current] > span { background: var(--saffron); color: #1a1000; }
+.start li > .did { background: var(--ok-wash, var(--pick)); color: var(--ok); }
+.start li > div { flex: 1; min-width: 0; }
+.start li b { color: var(--ink); font-weight: 570; }
+@media (max-width: 640px) { .start li { flex-wrap: wrap; } .start li > div { flex-basis: calc(100% - 46px); } .start li > .btn { margin-left: 46px; } }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (c) 2026 Cubiconix Technologies Private Limited
+// Copyright (c) 2026 The VayuMQ Authors
 
 //! JSON typed by a person, encoded with a registered schema: the way back from decode.rs, and it
 //! takes what decode.rs prints. Errors name the field: `amount.value: expected ...`.
