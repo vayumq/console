@@ -104,3 +104,6 @@ export const Alerts = () => (
     points={["A broker stops, a disk fills up, a consumer falls behind", "Sent to Slack, another chat or by email", "One message when it starts, one when it is over"]}
   />
 );
+
+/** Pictures for the login and the licence page. The Enterprise build brings its own. */
+export const drawings: { hello?: string; help?: string } = {};

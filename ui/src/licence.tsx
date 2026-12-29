@@ -5,6 +5,7 @@
 import { useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { drawings } from "./enterprise";
 import { PathBar, useOverview, useCluster, useSession } from "./shell";
 import type { IconName } from "./icons";
 import { ErrorNote, Facts, Tile, Pic } from "./ui";
@@ -173,7 +174,8 @@ function Current({ l }: { l: Licence }) {
               )}
             </div>
           ) : (
-            <header className={st.head}>
+            <header className={`${st.head} ${drawings.help ? st.helped : ""}`}>
+              {drawings.help && <img src={drawings.help} alt="" />}
               <h2>{l.state === "none" ? "Add your licence" : "This licence can’t be used"}</h2>
               {l.state === "none" ? (
                 <>

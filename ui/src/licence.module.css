@@ -13,6 +13,9 @@
 .head { padding: 24px 24px 18px; }
 .head h2 { font-size: 24px; font-weight: 600; letter-spacing: -.012em; }
 .head p { margin-top: 8px; overflow-wrap: anywhere; }
+.helped { min-height: 252px; padding-right: 300px; position: relative; }
+.helped > img { position: absolute; top: 24px; right: 24px; width: 252px; border-radius: 12px; }
+@media (max-width: 800px) { .helped { min-height: 0; padding-right: 24px; } .helped > img { position: static; width: 100%; max-width: 320px; margin-bottom: 18px; } }
 .file { padding: 0 24px 20px; color: var(--ink-3); overflow-wrap: anywhere; }
 .file b { font-weight: 510; color: var(--ink-2); }
 .offer { display: grid; grid-template-columns: 340px minmax(0, 1fr); align-items: center; gap: 20px; padding: 32px 36px 28px 20px; background: var(--card); }

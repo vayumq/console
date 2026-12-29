@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, ApiError, type ClusterInfo, type Overview, type Session, type TopicRow } from "./api";
 import { licenceWarning, useLicence } from "./licence";
 import { CompanyLogin } from "./company";
+import { drawings } from "./enterprise";
 import { closeLive, useLive } from "./live";
 import { Icon, type IconName } from "./icons";
 import { Notch } from "./notch";
@@ -406,7 +407,7 @@ function Login({ c, person }: { c: ClusterInfo; person?: string | null }) {
   return (
     <div className={st.center}>
       <form className={st.login} onSubmit={submit}>
-        <img src="/wind.webp" alt="" />
+        {drawings.hello ? <img className={st.hello} src={drawings.hello} alt="" /> : <img src="/wind.webp" alt="" />}
         <h1 className={st.brand}>
           <span>VayuMQ console</span>
         </h1>
