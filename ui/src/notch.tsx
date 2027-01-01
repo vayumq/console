@@ -111,7 +111,10 @@ class Shape {
 export function Notch({ onSettings }: { onSettings: () => void }) {
   const c = useCluster();
   const free = useSession().data?.enterprise === false;
-  const ending = licenceWarning(useLicence().data) != null;
+  const licence = useLicence().data;
+  const ending = licenceWarning(licence) != null;
+  // A trial shows its days the whole time, like the trial products people know.
+  const trial = licence?.state === "active" && licence.plan === "Trial";
   const o = useOverview(c.id);
   const br = useBrokers(c.id).data?.brokers;
   const live = useLive(c.id);
@@ -241,9 +244,18 @@ export function Notch({ onSettings }: { onSettings: () => void }) {
     </button>
   );
   // The one gold thing: Enterprise for those without it, and the licence when it is about to end.
-  const enterprise = (free || ending) && (
+  const label = free
+    ? "Try Enterprise"
+    : licence?.state === "none"
+      ? "Activate licence"
+      : trial
+        ? `Trial · ${licence.days_left ? `${licence.days_left} ${licence.days_left === 1 ? "day" : "days"} left` : "last day"}`
+        : ending
+          ? "Renew licence"
+          : null;
+  const enterprise = label && (
     <Link to="/c/$cluster/licence" params={{ cluster: c.id }} className={`${st.try} gold`}>
-      {free ? "Try Enterprise" : "Renew licence"}
+      {label}
     </Link>
   );
   useLayoutEffect(() => {

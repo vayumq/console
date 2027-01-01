@@ -115,7 +115,8 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
   const path = useRouterState({ select: (r) => r.location.pathname });
   const menu = useNav();
   const enterprise = useSession().data?.enterprise;
-  const warning = licenceWarning(useLicence().data);
+  const licence = useLicence().data;
+  const warning = licenceWarning(licence);
   const on = active(menu, decodeURIComponent(path), decodeURIComponent(base));
   const ov = useOverview(c.id);
   tune(c.id, c.user);
@@ -126,6 +127,13 @@ function Frame({ c, clusters }: { c: ClusterInfo; clusters: ClusterInfo[] }) {
   const [settings, setSettings] = useState(false);
   const [switcher, setSwitcher] = useState(false);
   const nav = useNavigate();
+  // The Enterprise console without a licence opens on the Licence page once, where the key goes.
+  useEffect(() => {
+    if (enterprise && licence?.state === "none" && !sessionStorage.getItem("licence-asked") && !path.endsWith("/licence")) {
+      sessionStorage.setItem("licence-asked", "1");
+      nav({ to: "/c/$cluster/licence", params: { cluster: c.id } });
+    }
+  }, [enterprise, licence?.state]);
   const [slim, setSlim] = useSlim();
   // With the words hidden, the name of what you point at shows at once beside it.
   const [tip, setTip] = useState<{ text: string; key?: string; x: number; y: number } | null>(null);
