@@ -1,0 +1,15 @@
+# Release image: packages the binaries the release workflow built natively. Expects
+# dist/<arch>/vayu-console, arch as in $TARGETARCH (amd64, arm64). Same runtime as Dockerfile.
+FROM gcr.io/distroless/cc-debian13:nonroot
+ARG TARGETARCH
+LABEL org.opencontainers.image.vendor="VayuMQ" \
+      org.opencontainers.image.url="https://vayumq.com" \
+      org.opencontainers.image.source="https://github.com/vayumq/console" \
+      org.opencontainers.image.description="VayuMQ console" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+COPY dist/${TARGETARCH}/vayu-console /usr/local/bin/vayu-console
+# Off loopback the console needs HTTPS and logins (or --insecure-no-auth): give it
+# VAYU_CONSOLE_TLS_CERT / VAYU_CONSOLE_TLS_KEY and a cluster with SASL.
+ENV VAYU_CONSOLE_LISTEN=0.0.0.0:9080
+EXPOSE 9080
+ENTRYPOINT ["/usr/local/bin/vayu-console"]
