@@ -9,10 +9,10 @@ macOS on Apple silicon) and run:
 vayu-console --bootstrap localhost:9092
 ```
 
-Or with Docker:
+Or with Docker on Linux:
 
 ```sh
-docker run --rm -p 127.0.0.1:9080:9080 ghcr.io/vayumq/console --bootstrap host.docker.internal:9092
+docker run --rm --network host ghcr.io/vayumq/console --listen 127.0.0.1:9080 --bootstrap localhost:9092
 ```
 
 Then open http://127.0.0.1:9080. Options: `vayu-console --help`. Design and security model:
