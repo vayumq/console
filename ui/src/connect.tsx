@@ -88,13 +88,14 @@ export function Connect({ c, topic = "orders", onClose }: { c: ClusterInfo; topi
   );
 }
 
-/** One JSON file with what the console sees: overview, brokers, topics, groups, recent traffic. */
+/** One JSON file with what the console sees: overview, brokers, topics, groups, recent traffic (and in
+ *  Enterprise, ACLs, quotas and the brokers' admin ports). */
 export function useDiagnostics(c: ClusterInfo) {
   const qc = useQueryClient();
   const live = useLive(c.id);
   return async () => {
     const get = (p: string) => api(`/clusters/${enc(c.id)}${p}`).catch((e: Error) => ({ error: e.message }));
-    const [overview, brokers, topics, groups] = await Promise.all(["/overview", "/brokers", "/topics", "/groups"].map(get));
+    const [overview, brokers, topics, groups, more] = await Promise.all(["/overview", "/brokers", "/topics", "/groups", "/debug-bundle"].map(get));
     const session = qc.getQueryData(["session"]) as { version?: string } | undefined;
     const bundle = {
       made: new Date().toISOString(),
@@ -105,6 +106,8 @@ export function useDiagnostics(c: ClusterInfo) {
       topics,
       groups,
       live: live.samples.slice(-120),
+      // The Enterprise console adds ACLs, quotas and every broker's admin port; Community has no such route.
+      ...(more && !(more as { error?: string }).error ? { enterprise: more } : {}),
     };
     download(`vayu-diagnostics-${c.id}-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.json`, JSON.stringify(bundle, null, 2), "application/json");
   };
